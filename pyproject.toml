@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=59"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "port-medium"
+version = "0.1.0"
+description = "talks to whatever is on the other end of your usb serial cable: finds it, names it, guesses its baud, frees it."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+port-medium = "port_medium.cli:main"
+medium = "port_medium.cli:main"
+
+[tool.setuptools]
+packages = ["port_medium"]

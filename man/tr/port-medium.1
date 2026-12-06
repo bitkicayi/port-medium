@@ -1,0 +1,211 @@
+.TH PORT-MEDIUM 1 "2026-12-06" "port-medium 0.1.0" "Kullanıcı Komutları"
+.nh
+.ad l
+.SH AD
+port-medium \- usb seri kartları bul, adlandır, dinle ve serbest bırak
+.SH KULLANIM
+.B port-medium
+.RB [ \-\-lang " {" en | tr }]
+.RB [ \-\-demo ]
+.RI [ komut ]
+.RI [ seçenekler ]
+.SH AÇIKLAMA
+.B port-medium
+usb seri kablonun öbür ucundakiyle konuşur: esp32, arduino, odrive, usb\-uart
+adaptörü.
+Hangi
+.I /dev/tty*
+üzerinde muhtemelen hangi kartın olduğunu söyler, dinleyerek baud hızını tahmin
+eder, kartlara bir
+.BR udev (7)
+kuralıyla kalıcı adlar verir, meşgul bir portu kimin tuttuğunu söyler ve bir
+kartın neden hiç görünmediğini açıklar.
+.PP
+Sadece python standart kütüphanesini kullanır.
+.B name
+dışında her şey root olmadan çalışır.
+.B medium
+aynı programın kısa adıdır.
+.SS Port belirtmek
+.I PORT
+istenen her yerde
+.IR ttyUSB0 ,
+.IR USB0 ,
+.IR /dev/ttyACM0 ,
+bir
+.I /dev/serial/by\-id
+yolu,
+.B name
+ile verilen bir ad ya da herhangi bir karakter aygıtı yolu yazılabilir.
+Takılı tek bir kart varsa
+.I PORT
+yazılmayabilir.
+.SH KOMUTLAR
+.TP
+.BR list ", " ls
+Varsayılan.
+Her seri port: çipi, usb kimliği, seri numarası, usb konumu, genelde hangi
+kartlarda bulunduğu, diğer adları ve onu kimin tuttuğu.
+Dahili, boş
+.I ttyS*
+portları gösterilmez.
+.B \-\-json
+aynısını json olarak verir.
+.TP
+.BR listen ", " monitor " [" \fIPORT\fP ]
+Seri monitör.
+Kartın çıktısı standart çıktıya gider; yazılan (ya da borudan gelen) satırlar
+.B \-\-eol
+ile bitirilip karta gönderilir.
+.B \-b
+verilmezse önce baud hızını tahmin eder.
+Ctrl+C bitirir.
+.RS
+.TP
+.BI \-b " BAUD" "\fR, \fP\-\-baud " BAUD
+74880 gibi standart dışı hızlar dahil her değer.
+.TP
+.B \-\-reset
+Önce kartı yeniden başlat (esp32 ve arduino otomatik reset devresi).
+.TP
+.BR \-t ", " \-\-time
+Her satıra saat ekle.
+.TP
+.B \-\-hex
+Baytları hex göster.
+.TP
+.BI \-\-log " DOSYA"
+Ham baytları
+.I DOSYA
+sonuna da ekle.
+.TP
+.BR \-f ", " \-\-follow
+Kart çıkarılınca, yeniden yüklenince ya da yeni bir usb kimliğiyle açılınca
+bekle ve tekrar bağlan.
+Kart seri numarasıyla, numarası yoksa takılı olduğu usb soketiyle tanınır.
+.TP
+.BR \-\-eol " {" lf | crlf | cr | none }
+Karta gönderilen satırın sonuna ne eklensin.
+Varsayılan: lf.
+.TP
+.B \-\-no\-input
+Standart girdiyi yok say.
+.RE
+.TP
+.BR baud " [" \fIPORT\fP ]
+Bilinen her hızda (115200, 9600, 74880, 57600, 2000000'e kadar) dinler ve gelenin
+ne kadarının metne benzediğini puanlar.
+Cevap netse erken durur.
+.B \-\-reset
+her hızdan önce kartı yeniden başlatır, çünkü çoğu kart açılırken konuşur.
+.BI \-\-patience " SN"
+her hıza kaç saniye verileceğidir (varsayılan 1.2).
+Yerel usb kartlar (esp32\-s3/c3 usb, rp2040, leonardo, stm32 cdc) denenmez:
+hızı zaten yok sayarlar.
+.TP
+.BR name " [[" \fIPORT\fP "] " \fIAD\fP ]
+Kernel hangi
+.I ttyUSBn
+numarasını verirse versin,
+.BI /dev/ AD
+bundan sonra bu kartı göstersin.
+.I /etc/udev/rules.d/99\-port\-medium.rules
+dosyasına kart başına bir satır yazar (root değilsen
+.BR sudo (8)
+ile) ve udev'i yeniden yükler.
+Kural usb üretici, ürün ve seri numarasıyla eşleşir.
+Kartın seri numarası yoksa ya da aynı türden her kartta aynıysa (ucuz cp2102'lerin
+hepsi 0001 der) ad usb soketine bağlanır ve bu söylenir.
+Kural ayrıca ModemManager'a kartı rahat bırakmasını söyler.
+Argümansız çağrılırsa adları ve kartların takılı olup olmadığını listeler.
+.BI \-\-forget " AD"
+birini siler,
+.B \-\-dry\-run
+sadece kuralı gösterir,
+.B \-\-yes
+sormaz.
+.TP
+.BR free " [" \fIPORT\fP ]
+Portu kimin tuttuğunu gösterir ve sana sorduktan sonra onlardan çıkmalarını ister
+(SIGTERM).
+Sadece senin süreçlerine sorulur; root'unkiler (ModemManager, brltty) için ne
+yapılacağını söyler.
+.TP
+.B watch
+Bir kart geldiğinde ya da gittiğinde bir satır yazar, Ctrl+C'ye kadar.
+.TP
+.B doctor
+Bir kartın görünmemesinin ya da açılamamasının olağan nedenlerine bakar:
+dialout grubu (yok ya da oturum açıldıktan sonra eklenmiş), ubuntu 22.04'te
+ch340 kartları kapan brltty, ModemManager ve bu açılışın çekirdek günlüğü
+(tanıma hataları, aşırı akım, gelip giden portlar).
+Bir sorun bulursa 1 ile çıkar.
+.SH ORTAK SEÇENEKLER
+.TP
+.BR \-\-lang " {" en | tr }
+Arayüz dili.
+.TP
+.B \-\-demo
+Üstünde dört kart olan uydurma bir masa.
+Gerçek hiçbir şey açılmaz, yazılmaz ya da kapatılmaz.
+.SH ÇIKIŞ DURUMU
+.TP
+.B 0
+Tamam.
+.TP
+.B 1
+Başarısız ya da
+.B doctor
+bir sorun buldu.
+.TP
+.B 2
+Kullanım hatası ya da birden çok kart var ve
+.I PORT
+verilmedi.
+.TP
+.B 3
+Böyle bir port yok ya da kart gitti.
+.TP
+.B 4
+Port meşgul.
+.SH ORTAM
+.TP
+.B PM_LANG
+.B en
+ya da
+.BR tr ;
+yoksa
+.BR LC_ALL ,
+.B LC_MESSAGES
+ve
+.B LANG
+belirler.
+.TP
+.B NO_COLOR
+Renkleri kapatır.
+.SH DOSYALAR
+.TP
+.I /etc/udev/rules.d/99\-port\-medium.rules
+Adlar.
+Sadece
+.B name
+yazar.
+.SH ÖRNEKLER
+.nf
+port\-medium
+port\-medium listen
+port\-medium listen esp\-cam \-b 115200 \-\-time \-\-follow \-\-log run.log
+port\-medium baud ttyUSB0 \-\-reset
+port\-medium name ttyUSB0 esp\-cam
+port\-medium free ttyUSB0
+port\-medium doctor
+.fi
+.SH NOTLAR
+Işığı yanan ama hiç görünmeyen bir kart çoğu zaman sadece şarj eden bir
+kabloya takılıdır.
+Gerçeğinden ayırt edilemezler.
+.SH AYRICA BAKINIZ
+.BR udev (7),
+.BR udevadm (8),
+.BR stty (1),
+.BR screen (1)

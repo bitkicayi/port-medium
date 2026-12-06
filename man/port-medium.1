@@ -1,0 +1,211 @@
+.TH PORT-MEDIUM 1 "2026-12-06" "port-medium 0.1.0" "User Commands"
+.nh
+.ad l
+.SH NAME
+port-medium \- find, name, listen to and free usb serial boards
+.SH SYNOPSIS
+.B port-medium
+.RB [ \-\-lang " {" en | tr }]
+.RB [ \-\-demo ]
+.RI [ command ]
+.RI [ options ]
+.SH DESCRIPTION
+.B port-medium
+talks to whatever is on the other end of a usb serial cable: an esp32, an
+arduino, an odrive, a usb\-uart adapter.
+It says which board is probably on which
+.IR /dev/tty* ,
+guesses the baud rate by listening, gives boards permanent names with a
+.BR udev (7)
+rule, tells who is holding a busy port, and explains why a board does not show
+up at all.
+.PP
+It uses the python standard library only.
+Everything except
+.B name
+works without root.
+.B medium
+is a shorter name for the same program.
+.SS Naming a port
+Wherever a
+.I PORT
+is taken it may be
+.IR ttyUSB0 ,
+.IR USB0 ,
+.IR /dev/ttyACM0 ,
+a
+.I /dev/serial/by\-id
+path, a name given with
+.BR name ,
+or any other character device path.
+When only one board is plugged in,
+.I PORT
+can be left out.
+.SH COMMANDS
+.TP
+.BR list ", " ls
+The default.
+Every serial port with its chip, usb id, serial number, usb location, the
+boards it is usually found on, its other names, and who holds it.
+Built\-in placeholder
+.I ttyS*
+ports are left out.
+.B \-\-json
+prints the same as json.
+.TP
+.BR listen ", " monitor " [" \fIPORT\fP ]
+A serial monitor.
+The board's output goes to standard output; lines typed (or piped) in are sent
+to the board, ended by
+.BR \-\-eol .
+Without
+.B \-b
+it guesses the baud rate first.
+Ctrl+C ends it.
+.RS
+.TP
+.BI \-b " BAUD" "\fR, \fP\-\-baud " BAUD
+Any rate, including non\-standard ones such as 74880.
+.TP
+.B \-\-reset
+Reboot the board first (esp32 and arduino auto\-reset wiring).
+.TP
+.BR \-t ", " \-\-time
+Timestamp every line.
+.TP
+.B \-\-hex
+Show bytes in hex.
+.TP
+.BI \-\-log " FILE"
+Also append the raw bytes to
+.IR FILE .
+.TP
+.BR \-f ", " \-\-follow
+When the board is unplugged, reflashed or reset into a new usb identity, wait
+for it and reconnect.
+The board is recognized by its serial number, or by its usb socket when it has
+none.
+.TP
+.BR \-\-eol " {" lf | crlf | cr | none }
+What ends a line sent to the board.
+Default: lf.
+.TP
+.B \-\-no\-input
+Ignore standard input.
+.RE
+.TP
+.BR baud " [" \fIPORT\fP ]
+Listen at every common rate (115200, 9600, 74880, 57600 and on to 2000000) and
+score how much of what arrives looks like text.
+Stops early when the answer is clear.
+.B \-\-reset
+reboots the board before each rate, since most boards talk while booting.
+.BI \-\-patience " SEC"
+is how long each rate is given (default 1.2).
+Native usb boards (esp32\-s3/c3 usb, rp2040, leonardo, stm32 cdc) are not
+probed: the rate is ignored by them.
+.TP
+.BR name " [[" \fIPORT\fP "] " \fINAME\fP ]
+Make
+.BI /dev/ NAME
+point at this board from now on, whichever
+.I ttyUSBn
+the kernel gives it.
+Writes one line per board to
+.IR /etc/udev/rules.d/99\-port\-medium.rules ,
+through
+.BR sudo (8)
+when not root, and reloads udev.
+The rule matches the usb vendor, product and serial number.
+When the board has no serial number, or one that every board of its kind
+shares (cheap cp2102s all say 0001), the name is tied to the usb socket
+instead, and it says so.
+The rule also tells ModemManager to leave the board alone.
+Without arguments it lists the names and whether each board is plugged in.
+.BI \-\-forget " NAME"
+removes one,
+.B \-\-dry\-run
+only prints the rule,
+.B \-\-yes
+does not ask.
+.TP
+.BR free " [" \fIPORT\fP ]
+Show who holds the port and ask them to quit (SIGTERM), after asking you.
+Only your own processes are asked; for root's (ModemManager, brltty) it says
+what to do instead.
+.TP
+.B watch
+Print a line whenever a board arrives or leaves, until Ctrl+C.
+.TP
+.B doctor
+Checks the usual reasons a board is invisible or unreachable: the dialout
+group (missing, or added after the session started), brltty taking ch340
+boards on ubuntu 22.04, ModemManager, and the kernel log of this boot
+(enumeration errors, over\-current, ports appearing and disappearing).
+Exits 1 when it finds a problem.
+.SH COMMON OPTIONS
+.TP
+.BR \-\-lang " {" en | tr }
+Interface language.
+.TP
+.B \-\-demo
+A made\-up desk with four boards on it.
+Nothing real is opened, written or killed.
+.SH EXIT STATUS
+.TP
+.B 0
+Fine.
+.TP
+.B 1
+Failed, or
+.B doctor
+found a problem.
+.TP
+.B 2
+Usage error, or several boards and no
+.IR PORT .
+.TP
+.B 3
+No such port, or the board left.
+.TP
+.B 4
+The port is busy.
+.SH ENVIRONMENT
+.TP
+.B PM_LANG
+.B en
+or
+.BR tr ;
+otherwise taken from
+.BR LC_ALL ,
+.B LC_MESSAGES
+and
+.BR LANG .
+.TP
+.B NO_COLOR
+Turns colors off.
+.SH FILES
+.TP
+.I /etc/udev/rules.d/99\-port\-medium.rules
+The names.
+Written only by
+.BR name .
+.SH EXAMPLES
+.nf
+port\-medium
+port\-medium listen
+port\-medium listen esp\-cam \-b 115200 \-\-time \-\-follow \-\-log run.log
+port\-medium baud ttyUSB0 \-\-reset
+port\-medium name ttyUSB0 esp\-cam
+port\-medium free ttyUSB0
+port\-medium doctor
+.fi
+.SH NOTES
+A board whose led lights up but which never appears is very often on a
+charge\-only cable.
+They look exactly like the real ones.
+.SH SEE ALSO
+.BR udev (7),
+.BR udevadm (8),
+.BR stty (1),
+.BR screen (1)

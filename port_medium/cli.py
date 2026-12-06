@@ -1,0 +1,614 @@
+"""port-medium: the command line. Chatter goes to stderr when stdout carries the board's voice."""
+from __future__ import annotations
+
+import argparse
+import codecs
+import json
+import os
+import select
+import signal
+import sys
+import time
+
+from . import __version__, baud as baudmod, holders as holdersmod, i18n, names, ports as portsmod, serialio
+from .i18n import _
+
+PROG = "port-medium"
+EXIT_OK, EXIT_ERR, EXIT_USAGE, EXIT_NOPORT, EXIT_BUSY = 0, 1, 2, 3, 4
+
+
+# ---------------------------------------------------------------- looks
+
+def _color_on(stream):
+    return stream.isatty() and os.environ.get("NO_COLOR") is None
+
+
+def paint(s, code, stream=None):
+    stream = stream or sys.stdout
+    return f"\033[{code}m{s}\033[0m" if _color_on(stream) else s
+
+
+def dim(s, stream=None):
+    return paint(s, "2", stream)
+
+
+def bold(s, stream=None):
+    return paint(s, "1", stream)
+
+
+MARK = {"ok": ("✓", "32"), "warn": ("!", "33"), "bad": ("✗", "31")}
+
+
+def say(msg="", stream=None):
+    print(msg, file=stream or sys.stdout, flush=True)
+
+
+def err(msg):
+    say(msg, sys.stderr)
+
+
+# ---------------------------------------------------------------- picking a port
+
+def pick(world, arg):
+    found = world.ports()
+    try:
+        return portsmod.resolve(arg, found, world.root)
+    except portsmod.NotFound as e:
+        if e.args[0] is None:
+            err(_("no_spirits"))
+            err(dim(_("no_spirits_hint"), sys.stderr))
+        else:
+            err(_("no_such_port", arg=e.args[0]))
+            if found:
+                err(dim(_("present_are", names=", ".join(p.name for p in found)), sys.stderr))
+        raise SystemExit(EXIT_NOPORT)
+    except portsmod.Ambiguous as e:
+        err(_("which_one", n=len(e.ports)))
+        for p in e.ports:
+            err(f"  {p.name:<9} {dim(p.chip or p.driver or '', sys.stderr)}")
+        raise SystemExit(EXIT_USAGE)
+
+
+def describe(p, stream=None):
+    bits = [_("builtin_uart") if p.kind == "uart" else (p.chip or p.driver or _("unknown_kind"))]
+    if p.vid:
+        bits.append(f"{p.vid}:{p.pid}")
+    if p.kind == "usb":
+        bits.append(_("serial_is", s=p.serial) if p.serial else _("no_serial"))
+        if p.location:
+            bits.append(f"usb {p.location}")
+    return " · ".join(bits)
+
+
+def holder_lines(hs, stream=None):
+    out = []
+    for h in hs:
+        who = _("held_by" if h.sure else "maybe_held_by", comm=h.comm, pid=h.pid)
+        out.append(paint(who, "33", stream) + " " + dim(_(holdersmod.hint_key(h)), stream))
+    return out
+
+
+# ---------------------------------------------------------------- list
+
+def cmd_list(a, world):
+    found = world.ports()
+    if a.json:
+        out = []
+        for p in found:
+            d = p.as_json()
+            d["held_by"] = [h.as_json() for h in world.holders(p)]
+            d["accessible"] = world.can_open(p)
+            out.append(d)
+        say(json.dumps(out, indent=2, ensure_ascii=False))
+        return EXIT_OK
+    if not found:
+        say(_("no_spirits"))
+        say(dim(_("no_spirits_hint")))
+        return EXIT_OK
+    say(_("n_spirits", n=len(found)) if len(found) > 1 else _("one_spirit"))
+    for p in found:
+        say()
+        say(f"  {bold(p.name)}{' ' * max(1, 9 - len(p.name))}  {describe(p)}")
+        pad = " " * 13
+        label = " ".join(x for x in (p.manufacturer, p.product) if x)
+        if label:
+            say(pad + dim(f"“{label}”"))
+        if p.boards:
+            say(pad + _("probably", what=p.boards) + (dim(" · " + _("native_usb")) if p.native else ""))
+        aliases = [ln for ln in p.links if not ln.startswith("/dev/serial/")]
+        if aliases:
+            say(pad + _("aka", names=", ".join(aliases)))
+        hs = world.holders(p)
+        if hs:
+            for line in holder_lines(hs):
+                say(pad + line)
+        elif not world.can_open(p):
+            say(pad + paint(_("no_access"), "31"))
+        else:
+            say(pad + paint(_("free"), "32"))
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------- baud
+
+def _bar(score, width=10):
+    n = round(score * width)
+    return "█" * n + "·" * (width - n)
+
+
+def _sample(b):
+    s = b.decode("utf-8", errors="replace")
+    s = s.replace("\r", "").replace("\n", " ⏎ ").replace("\ufffd", "░")
+    s = "".join(c if c.isprintable() else "░" for c in s)
+    return s[:44]
+
+
+def open_or_explain(world, p, baud=115200):
+    try:
+        return world.open(p, baud)
+    except serialio.Busy:
+        err(_("busy", port=p.name))
+    except PermissionError:
+        err(_("no_access_long", port=p.name))
+        return None
+    except OSError as e:
+        err(_("open_failed", port=p.name, err=e.strerror or e))
+        return None
+    for line in holder_lines(world.holders(p), sys.stderr):
+        err("  " + line)
+    err(dim(_("busy_free", port=p.name), sys.stderr))
+    return None
+
+
+def cmd_baud(a, world):
+    p = pick(world, a.port)
+    if p.native and not a.json:
+        say(_("native_any_baud", port=p.name))
+        return EXIT_OK
+    ser = open_or_explain(world, p)
+    if not ser:
+        return EXIT_BUSY
+    out = sys.stderr if a.json else sys.stdout
+    if not a.json:
+        say(_("probing", port=p.name) + (dim("  " + _("with_reset"), out) if a.reset else ""), out)
+
+    def show(t):
+        if a.json:
+            return
+        bar = paint(_bar(t.score), "32" if t.score >= 0.85 else ("33" if t.score >= 0.5 else "2"), out)
+        smp = dim(f"“{_sample(t.sample)}”", out) if t.nbytes else dim(_("silence"), out)
+        say(f"  {t.baud:>8}  {bar}  {t.score:4.2f}  {smp}", out)
+
+    try:
+        v = baudmod.probe(ser, patience=a.patience, reset=a.reset, on_try=show)
+    except serialio.Gone:
+        err(_("left_mid_probe", port=p.name))
+        return EXIT_NOPORT
+    finally:
+        ser.close()
+    if a.json:
+        say(json.dumps({"port": p.name, "baud": v.baud, "confident": v.confident, "silent": v.silent,
+                        "tries": [{"baud": t.baud, "score": t.score, "bytes": t.nbytes} for t in v.tries]}, indent=2))
+    elif v.silent:
+        say(_("all_silent"))
+        say(dim(_("all_silent_hint" if not a.reset else "all_silent_hint_reset")))
+    elif v.confident:
+        say(_("verdict", baud=bold(str(v.baud))))
+        say(dim(_("verdict_next", port=p.name, baud=v.baud)))
+    else:
+        say(_("verdict_unsure", baud=v.baud))
+    return EXIT_OK if v.confident else EXIT_ERR
+
+
+# ---------------------------------------------------------------- listen
+
+def _clean(text):
+    return "".join(c for c in text if c >= " " or c in "\n\r\t\x1b")
+
+
+class Printer:
+    def __init__(self, stamps, hexmode, log):
+        self.stamps, self.hex, self.log = stamps, hexmode, log
+        self.dec = codecs.getincrementaldecoder("utf-8")("replace")
+        self.at_start = True
+
+    def __call__(self, data):
+        if self.log:
+            self.log.write(data)
+            self.log.flush()
+        if self.hex:
+            for i in range(0, len(data), 16):
+                chunk = data[i:i + 16]
+                txt = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+                sys.stdout.write(f"{chunk.hex(' '):<48}  {dim(txt)}\n")
+            sys.stdout.flush()
+            return
+        text = _clean(self.dec.decode(data))
+        if self.stamps:
+            out = []
+            for ch in text.replace("\r\n", "\n").replace("\r", ""):
+                if self.at_start:
+                    t = time.time()
+                    out.append(dim(time.strftime("%H:%M:%S", time.localtime(t)) + f".{int(t % 1 * 1000):03d} "))
+                    self.at_start = False
+                out.append(ch)
+                if ch == "\n":
+                    self.at_start = True
+            text = "".join(out)
+        sys.stdout.write(text)
+        sys.stdout.flush()
+
+
+EOLS = {"lf": "\n", "crlf": "\r\n", "cr": "\r", "none": ""}
+
+
+def _wait_for_return(world, ident, timeout=None):
+    start = time.monotonic()
+    while timeout is None or time.monotonic() - start < timeout:
+        for p in world.ports():
+            if p.identity == ident:
+                return p
+        world.sleep(0.3)
+    return None
+
+
+def cmd_listen(a, world):
+    p = pick(world, a.port)
+    rate = a.baud
+    ser = open_or_explain(world, p, rate or 115200)
+    if not ser:
+        return EXIT_BUSY
+    if not rate:
+        if p.native:
+            rate = 115200
+        else:
+            err(dim(_("finding_baud", port=p.name), sys.stderr))
+            try:
+                v = baudmod.probe(ser, candidates=baudmod.CANDIDATES[:9], patience=0.8)
+            except serialio.Gone:
+                err(_("left", port=p.name))
+                return EXIT_NOPORT
+            if v.confident:
+                rate = v.baud
+            else:
+                rate = 115200
+                err(dim(_("baud_fallback"), sys.stderr))
+            ser.set_baud(rate)
+    err(_("listening", port=p.name, what=p.chip or p.driver or _("unknown_kind"), baud=rate)
+        + "  " + dim(_("listen_keys"), sys.stderr))
+    if p.native:
+        err(dim(_("native_any_baud", port=p.name), sys.stderr))
+    log = open(a.log, "ab") if a.log else None
+    show = Printer(a.time, a.hex, log)
+    eol = EOLS[a.eol]
+    stdin_open = not sys.stdin.closed and not a.no_input
+    if a.reset:
+        ser.reset()
+    started = time.monotonic()
+    try:
+        while True:
+            if world.listen_limit and time.monotonic() - started > world.listen_limit:
+                raise KeyboardInterrupt
+            try:
+                data = ser.read(0.1)
+                if data:
+                    show(data)
+                if stdin_open:
+                    r, _w, _x = select.select([sys.stdin], [], [], 0)
+                    if r:
+                        line = sys.stdin.readline()
+                        if not line:
+                            stdin_open = False
+                        else:
+                            ser.write((line.rstrip("\r\n") + eol).encode())
+            except serialio.Gone:
+                ser.close()
+                err("\n" + paint(_("left", port=p.name), "33", sys.stderr))
+                if not a.follow:
+                    return EXIT_NOPORT
+                err(dim(_("waiting_return"), sys.stderr))
+                back = _wait_for_return(world, p.identity)
+                for _try in range(20):                   # udev needs a moment for permissions
+                    try:
+                        ser = world.open(back, rate)
+                        break
+                    except (OSError, serialio.Busy):
+                        world.sleep(0.25)
+                else:
+                    err(_("open_failed", port=back.name, err="?"))
+                    return EXIT_ERR
+                err(paint(_("returned", port=back.name), "32", sys.stderr))
+                p = back
+    except KeyboardInterrupt:
+        err("\n" + dim(_("seance_over"), sys.stderr))
+        return EXIT_OK
+    finally:
+        ser.close()
+        if log:
+            log.close()
+
+
+# ---------------------------------------------------------------- name
+
+def _present(world, alias, found):
+    return any(f"/dev/{alias}" in p.links for p in found)
+
+
+def cmd_name(a, world):
+    entries = world.read_names()
+    found = world.ports()
+    if a.forget:
+        if a.forget not in entries:
+            err(_("name_unknown", alias=a.forget))
+            return EXIT_ERR
+        rest = {k: v for k, v in entries.items() if k != a.forget}
+        say(_("forget_confirm", alias=a.forget))
+        if not _confirm(a):
+            say(_("cancelled"))
+            return EXIT_OK
+        if world.demo:
+            say(_("demo_nothing"))
+        elif not world.write_names(names.render(rest)):
+            err(_("write_failed"))
+            return EXIT_ERR
+        say(_("forgotten", alias=a.forget))
+        return EXIT_OK
+    if not a.args:
+        if not entries:
+            say(_("no_names"))
+            say(dim(_("no_names_hint")))
+            return EXIT_OK
+        for alias, (comment, _line) in entries.items():
+            here = _present(world, alias, found)
+            what = comment.split("=", 1)[1].strip() if "=" in comment else ""
+            mark = paint("●", "32") if here else dim("○")
+            say(f"  {mark} /dev/{bold(alias)}{' ' * max(1, 20 - len(alias))} {dim(what)}")
+            if not here:
+                say(" " * 6 + dim(_("not_here_now")))
+        say(dim(_("names_file", path=world.rules_path)))
+        return EXIT_OK
+    if len(a.args) > 2:
+        err(_("name_usage"))
+        return EXIT_USAGE
+    port_arg, alias = (None, a.args[0]) if len(a.args) == 1 else a.args
+    p = pick(world, port_arg)
+    try:
+        names.check_alias(alias, world.root, entries)
+    except names.BadAlias as e:
+        err(_("alias_" + e.args[0], alias=alias))
+        return EXIT_USAGE
+    if p.kind != "usb":
+        err(_("name_not_usb", port=p.name))
+        return EXIT_ERR
+    try:
+        rule = names.make_rule(p, world.props(p), alias)
+    except names.NoAnchor:
+        err(_("no_anchor", port=p.name))
+        return EXIT_ERR
+    say(_("name_will", port=p.name, alias=bold(alias)))
+    say(dim("  " + rule.line))
+    if rule.by_socket:
+        say(paint(_("by_socket"), "33"))
+    if alias in entries:
+        say(dim(_("name_replaces", alias=alias)))
+    if a.dry_run:
+        return EXIT_OK
+    if not _confirm(a):
+        say(_("cancelled"))
+        return EXIT_OK
+    text = names.render(names.with_rule(entries, rule, p))
+    if world.demo:
+        say(_("demo_nothing"))
+        return EXIT_OK
+    if os.geteuid() != 0:
+        say(dim(_("needs_sudo")))
+    if not world.write_names(text):
+        err(_("write_failed"))
+        return EXIT_ERR
+    for _try in range(15):
+        if os.path.lexists(f"/dev/{alias}"):
+            say(paint(_("named", alias=alias), "32"))
+            return EXIT_OK
+        world.sleep(0.2)
+    say(_("named_later", alias=alias))
+    return EXIT_OK
+
+
+def _confirm(a):
+    if a.yes:
+        return True
+    if not sys.stdin.isatty():
+        err(_("need_yes"))
+        return False
+    ans = input(_("proceed") + " " + _("yn") + " ").strip().lower()
+    return ans in _("yes_answers").split(",")
+
+
+# ---------------------------------------------------------------- free
+
+def cmd_free(a, world):
+    p = pick(world, a.port)
+    hs = world.holders(p)
+    if not hs:
+        say(_("nobody_holds", port=p.name))
+        if os.geteuid() != 0:
+            say(dim(_("nobody_holds_hint")))
+        return EXIT_OK
+    for line in holder_lines(hs):
+        say("  " + line)
+    mine = [h for h in hs if h.sure]
+    if not mine:
+        return EXIT_BUSY
+    say(_("free_confirm", n=len(mine), pids=", ".join(str(h.pid) for h in mine)))
+    if not _confirm(a):
+        say(_("cancelled"))
+        return EXIT_OK
+    for h in mine:
+        try:
+            world.kill(h.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            err(_("kill_denied", pid=h.pid, comm=h.comm))
+    if world.demo:
+        say(_("demo_nothing"))
+        return EXIT_OK
+    for _try in range(20):
+        world.sleep(0.1)
+        if not [h for h in world.holders(p) if h.sure]:
+            say(paint(_("freed", port=p.name), "32"))
+            return EXIT_OK
+    err(_("still_held", port=p.name))
+    return EXIT_BUSY
+
+
+# ---------------------------------------------------------------- watch
+
+def cmd_watch(a, world):
+    frames = iter(world.watch_frames()) if world.demo else None
+
+    def current():
+        if frames is None:
+            return world.ports()
+        try:
+            return next(frames)
+        except StopIteration:
+            raise KeyboardInterrupt
+
+    def line(p):
+        return f"{p.name:<9} {describe(p)}" + (dim("  " + _("probably", what=p.boards)) if p.boards else "")
+
+    def stamp():
+        return dim(time.strftime("%H:%M:%S"))
+
+    try:
+        seen = {(p.name, p.identity): p for p in current()}
+        for p in seen.values():
+            say(f"{stamp()}   {dim('·')} {line(p)}")
+        say(dim(_("watching")))
+        while True:
+            world.sleep(0.8 if world.demo else 0.4)
+            now = {(p.name, p.identity): p for p in current()}
+            for k in now.keys() - seen.keys():
+                say(f"{stamp()}   {paint('+', '32')} {_('arrived')} {line(now[k])}")
+                for al in [ln for ln in now[k].links if not ln.startswith("/dev/serial/")]:
+                    say(" " * 14 + _("aka", names=al))
+            for k in seen.keys() - now.keys():
+                say(f"{stamp()}   {paint('-', '31')} {_('departed')} {seen[k].name}")
+            seen = now
+    except KeyboardInterrupt:
+        if not world.demo:
+            say()
+        return EXIT_OK
+
+
+# ---------------------------------------------------------------- doctor
+
+def cmd_doctor(a, world):
+    from . import doctor
+    found = world.ports()
+    findings, events = doctor.run_all(found, world)
+    if a.json:
+        say(json.dumps({"findings": [{"level": lv, "id": k, "text": _(k, **kw)} for lv, k, kw in findings],
+                        "kernel": events, "ports": [p.name for p in found]}, indent=2, ensure_ascii=False))
+        return EXIT_ERR if any(lv == "bad" for lv, _k, _kw in findings) else EXIT_OK
+    say(bold(_("doctor_title")))
+    say()
+    for lv, k, kw in findings:
+        sym, col = MARK[lv]
+        text = _(k, **kw).split("\n")
+        say(f"  {paint(sym, col)} {text[0]}")
+        for more in text[1:]:
+            say("    " + dim(more))
+    if found:
+        say(f"  {paint('✓', '32')} " + _("doctor_ports", n=len(found), names=", ".join(p.name for p in found)))
+    if events:
+        say()
+        say(_("kernel_says"))
+        for e in events:
+            say("  " + dim(e))
+    return EXIT_ERR if any(lv == "bad" for lv, _k, _kw in findings) else EXIT_OK
+
+
+# ---------------------------------------------------------------- parser
+
+class _Help(argparse.RawDescriptionHelpFormatter):
+    pass
+
+
+def build_parser():
+    table = i18n.ARGPARSE_TR if i18n.lang() == "tr" else {}
+    argparse._ = lambda s: table.get(s, s)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--lang", choices=i18n.LANGS, default=argparse.SUPPRESS, help=_("h_lang"))
+    common.add_argument("--demo", action="store_true", default=argparse.SUPPRESS, help=_("h_demo"))
+    ap = argparse.ArgumentParser(prog=PROG, description=_("app_desc"), parents=[common],
+                                 epilog=_("help_epilog"), formatter_class=_Help)
+    ap.add_argument("--version", action="version", version=f"{PROG} {__version__}")
+    sub = ap.add_subparsers(dest="cmd", metavar="COMMAND")
+
+    def cmd(name, key, **kw):
+        return sub.add_parser(name, parents=[common], help=_(key), description=_(key), formatter_class=_Help, **kw)
+
+    s = cmd("list", "c_list", aliases=["ls"])
+    s.add_argument("--json", action="store_true", help=_("h_json"))
+    s = cmd("listen", "c_listen", aliases=["monitor"])
+    s.add_argument("port", nargs="?", help=_("h_port"))
+    s.add_argument("-b", "--baud", type=int, help=_("h_baud"))
+    s.add_argument("--reset", action="store_true", help=_("h_reset"))
+    s.add_argument("-t", "--time", action="store_true", help=_("h_time"))
+    s.add_argument("--hex", action="store_true", help=_("h_hex"))
+    s.add_argument("--log", metavar="FILE", help=_("h_log"))
+    s.add_argument("-f", "--follow", action="store_true", help=_("h_follow"))
+    s.add_argument("--eol", choices=list(EOLS), default="lf", help=_("h_eol"))
+    s.add_argument("--no-input", action="store_true", help=_("h_noinput"))
+    s = cmd("baud", "c_baud")
+    s.add_argument("port", nargs="?", help=_("h_port"))
+    s.add_argument("--reset", action="store_true", help=_("h_reset"))
+    s.add_argument("--patience", type=float, default=1.2, metavar="SEC", help=_("h_patience"))
+    s.add_argument("--json", action="store_true", help=_("h_json"))
+    s = cmd("name", "c_name")
+    s.add_argument("args", nargs="*", metavar="[PORT] NAME", help=_("h_name_args"))
+    s.add_argument("--forget", metavar="NAME", help=_("h_forget"))
+    s.add_argument("--dry-run", action="store_true", help=_("h_dry"))
+    s.add_argument("-y", "--yes", action="store_true", help=_("h_yes"))
+    s = cmd("free", "c_free")
+    s.add_argument("port", nargs="?", help=_("h_port"))
+    s.add_argument("-y", "--yes", action="store_true", help=_("h_yes"))
+    cmd("watch", "c_watch")
+    s = cmd("doctor", "c_doctor")
+    s.add_argument("--json", action="store_true", help=_("h_json"))
+    return ap
+
+
+COMMANDS = {"list": cmd_list, "ls": cmd_list, "listen": cmd_listen, "monitor": cmd_listen, "baud": cmd_baud,
+            "name": cmd_name, "free": cmd_free, "watch": cmd_watch, "doctor": cmd_doctor}
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    lang = None
+    for i, x in enumerate(argv):
+        if x == "--lang" and i + 1 < len(argv):
+            lang = argv[i + 1]
+        elif x.startswith("--lang="):
+            lang = x.split("=", 1)[1]
+    i18n.set_lang(lang)
+    a = build_parser().parse_args(argv)
+    if not a.cmd:
+        a = build_parser().parse_args(argv + ["list"])
+    if getattr(a, "demo", False):
+        from .demo import DemoWorld
+        world = DemoWorld()
+    else:
+        from .world import World
+        world = World()
+    try:
+        return COMMANDS[a.cmd](a, world)
+    except SystemExit as e:
+        return e.code
+    except KeyboardInterrupt:
+        return 130
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return EXIT_OK

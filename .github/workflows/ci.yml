@@ -1,0 +1,25 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  seance:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: summon the dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pyflakes groff-base man-db
+      - name: lint
+        run: make lint
+      - name: test
+        run: make test
+      - name: install and uninstall leave nothing behind
+        run: |
+          make install PREFIX=/tmp/pm
+          PM_LANG=en /tmp/pm/bin/port-medium --demo | grep -q "4 spirits"
+          make uninstall PREFIX=/tmp/pm
+          test -z "$(find /tmp/pm -type f)"
