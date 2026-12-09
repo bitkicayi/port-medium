@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "port-medium"
-version = "0.1.0"
+version = "0.2.0"
 description = "talks to whatever is on the other end of your usb serial cable: finds it, names it, guesses its baud, frees it."
 readme = "README.md"
 license = {text = "MIT"}
