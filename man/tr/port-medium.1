@@ -83,6 +83,19 @@ sonuna da ekle.
 Kart çıkarılınca, yeniden yüklenince ya da yeni bir usb kimliğiyle açılınca
 bekle ve tekrar bağlan.
 Kart seri numarasıyla, numarası yoksa takılı olduğu usb soketiyle tanınır.
+Takip sırasında port kilitlenmez; bir yükleyici (esptool,
+.BR "pio run \-t upload" ,
+.BR "idf.py flash" ,
+avrdude,
+.BR "arduino\-cli upload" ,
+stm32flash, bossac) bu portu ya da belirli bir port belirtmeden herhangi birini
+isterse, yükleyici bitene kadar port kapatılır.
+Başka portlara yönelen yükleyiciler yok sayılır.
+.B \-\-follow
+olmadan port kilitlidir ve yükleyiciler "meşgul" yanıtı alır.
+.B \-\-reset
+ile birlikte verilirse kart her döndüğünde bir kez daha yeniden başlatılır:
+port açılabildiğinde kart çoğu zaman çoktan açılmış olur ve açılış logu kaybolur.
 .TP
 .BR \-\-eol " {" lf | crlf | cr | none }
 Karta gönderilen satırın sonuna ne eklensin.

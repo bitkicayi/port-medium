@@ -143,9 +143,9 @@ def _sample(b):
     return s[:44]
 
 
-def open_or_explain(world, p, baud=115200):
+def open_or_explain(world, p, baud=115200, exclusive=True):
     try:
-        return world.open(p, baud)
+        return world.open(p, baud, exclusive)
     except serialio.Busy:
         err(_("busy", port=p.name))
     except PermissionError:
@@ -252,10 +252,49 @@ def _wait_for_return(world, ident, timeout=None):
     return None
 
 
+def _flasher_name(f):
+    """'esptool', 'pio', 'idf.py': the word in its command line that says what it is."""
+    for w in f.cmdline.split()[:4]:
+        b = os.path.basename(w)
+        if any(k in b for k in ("esptool", "pio", "platformio", "idf", "avrdude", "arduino-cli", "stm32flash", "bossac")):
+            return b
+    return f.comm
+
+
+def _come_back(world, p, rate, a, show, flashed=False):
+    """Wait for the board (same serial number, or same socket), reopen it, and reboot it if asked,
+    unless it's already talking: a flasher's own hard reset is often caught live."""
+    back = _wait_for_return(world, p.identity)
+    for _try in range(40):                   # udev needs a moment for permissions, a flasher to let go
+        try:
+            ser = world.open(back, rate, exclusive=False)
+            break
+        except (OSError, serialio.Busy):
+            world.sleep(0.25)
+    else:
+        err(_("open_failed", port=back.name, err="?"))
+        return None, back
+    err(paint(_("returned", port=back.name), "32", sys.stderr))
+    if a.reset:
+        try:
+            heard = ser.read_for(0.5)
+        except serialio.Gone:
+            heard = b""
+        if heard:
+            show(heard)                      # caught it booting by itself; a second boot log helps nobody
+        else:                                # it booted before we got here; ask for the boot log again
+            err(dim(_("reset_again"), sys.stderr))
+            ser.reset()
+    elif flashed:
+        err(dim(_("flashed_hint"), sys.stderr))
+    return ser, back
+
+
 def cmd_listen(a, world):
     p = pick(world, a.port)
     rate = a.baud
-    ser = open_or_explain(world, p, rate or 115200)
+    # following: no exclusive lock, so a flasher can open the port; we step aside when we see it
+    ser = open_or_explain(world, p, rate or 115200, exclusive=not a.follow)
     if not ser:
         return EXIT_BUSY
     if not rate:
@@ -285,6 +324,7 @@ def cmd_listen(a, world):
     if a.reset:
         ser.reset()
     started = time.monotonic()
+    next_look = 0.0
     try:
         while True:
             if world.listen_limit and time.monotonic() - started > world.listen_limit:
@@ -307,23 +347,29 @@ def cmd_listen(a, world):
                 if not a.follow:
                     return EXIT_NOPORT
                 err(dim(_("waiting_return"), sys.stderr))
-                back = _wait_for_return(world, p.identity)
-                for _try in range(20):                   # udev needs a moment for permissions
-                    try:
-                        ser = world.open(back, rate)
-                        break
-                    except (OSError, serialio.Busy):
-                        world.sleep(0.25)
-                else:
-                    err(_("open_failed", port=back.name, err="?"))
+                ser, p = _come_back(world, p, rate, a, show)
+                if not ser:
                     return EXIT_ERR
-                err(paint(_("returned", port=back.name), "32", sys.stderr))
-                p = back
+                continue
+            if a.follow and time.monotonic() >= next_look:
+                next_look = time.monotonic() + 0.25
+                fl = world.flashers(p)
+                if fl:
+                    ser.close()
+                    f = fl[0]
+                    err("\n" + paint(_("step_aside", comm=_flasher_name(f), pid=f.pid, port=p.name), "35", sys.stderr))
+                    while world.flashers(p):
+                        world.sleep(0.3)
+                    err(dim(_("flasher_done"), sys.stderr))
+                    ser, p = _come_back(world, p, rate, a, show, flashed=True)
+                    if not ser:
+                        return EXIT_ERR
     except KeyboardInterrupt:
         err("\n" + dim(_("seance_over"), sys.stderr))
         return EXIT_OK
     finally:
-        ser.close()
+        if ser:
+            ser.close()
         if log:
             log.close()
 

@@ -140,12 +140,16 @@ class Serial:
         self._line(termios.TIOCM_DTR, True)
 
     def close(self):
+        """Safe to call twice: the fd number may already belong to someone else by then."""
+        fd, self.fd = self.fd, None
+        if fd is None:
+            return
         try:
-            fcntl.ioctl(self.fd, termios.TIOCNXCL)    # exclusivity outlives us if someone else has it open
+            fcntl.ioctl(fd, termios.TIOCNXCL)         # exclusivity outlives us if someone else has it open
         except OSError:
             pass
         try:
-            os.close(self.fd)
+            os.close(fd)
         except OSError:
             pass
 

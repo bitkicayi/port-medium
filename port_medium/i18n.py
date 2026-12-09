@@ -106,7 +106,10 @@ MSG: dict[str, tuple[str, str]] = {
     "h_time": ("timestamp every line", "her satırın başına saat koy"),
     "h_hex": ("show bytes in hex, for boards that don't speak text", "baytları hex göster, metin konuşmayan kartlar için"),
     "h_log": ("also append everything raw to FILE", "her şeyi ham haliyle FILE dosyasına da ekle"),
-    "h_follow": ("when it's unplugged or reflashed, wait and reconnect", "çıkarılınca ya da yeniden yüklenince bekle, tekrar bağlan"),
+    "h_follow": ("when it's unplugged or reflashed, wait and reconnect. steps aside for flashers "
+                 "(esptool, pio upload, idf.py flash, avrdude). with --reset: reboot it again on return",
+                 "çıkarılınca ya da yeniden yüklenince bekle, tekrar bağlan. yükleyicilere yer açar "
+                 "(esptool, pio upload, idf.py flash, avrdude). --reset ile: dönünce yeniden başlat"),
     "h_eol": ("what enter sends at the end of a line (default: lf)", "enter satır sonunda ne göndersin (varsayılan: lf)"),
     "h_noinput": ("listen only; ignore the keyboard", "sadece dinle, klavyeyi yok say"),
     "h_patience": ("seconds to listen at each speed (default 1.2)", "her hızda kaç saniye dinlensin (varsayılan 1.2)"),
@@ -193,6 +196,13 @@ MSG: dict[str, tuple[str, str]] = {
              "{port} gitti. (çıkarıldı, başka bir şey olarak yeniden başladı ya da kablo pes etti)"),
     "waiting_return": ("waiting for it to come back…", "geri dönmesi bekleniyor…"),
     "returned": ("it's back, as {port}.", "döndü, {port} olarak."),
+    "reset_again": ("it booted before i got here. rebooting it once more for the boot log.",
+                    "ben gelmeden açılmış. açılış logu için bir kez daha yeniden başlatılıyor."),
+    "step_aside": ("🪄  {comm} (pid {pid}) wants {port}. stepping aside until it's done.",
+                   "🪄  {comm} (pid {pid}) {port} portunu istiyor. işi bitene kadar kenara çekiliyorum."),
+    "flasher_done": ("the flasher is done.", "yükleyici işini bitirdi."),
+    "flashed_hint": ("(the new firmware probably booted already. --reset shows its boot log next time.)",
+                     "(yeni yazılım büyük ihtimalle çoktan açıldı. açılış logu için bir dahaki sefere --reset.)"),
     "seance_over": ("séance over.", "seans bitti."),
 
     # ---- name

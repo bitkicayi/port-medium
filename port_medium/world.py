@@ -22,8 +22,11 @@ class World:
     def props(self, port):
         return ports.udev_props(port.dev)
 
-    def open(self, port, baud=115200):
-        return serialio.Serial(port.dev, baud)
+    def open(self, port, baud=115200, exclusive=True):
+        return serialio.Serial(port.dev, baud, exclusive)
+
+    def flashers(self, port):
+        return holders.flashers(port, self.root)
 
     def can_open(self, port):
         return os.access(port.dev, os.R_OK | os.W_OK)

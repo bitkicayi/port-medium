@@ -124,7 +124,10 @@ class DemoWorld(World):
             p["ID_SERIAL_SHORT"] = port.serial
         return p
 
-    def open(self, port, baud=115200):
+    def flashers(self, port):
+        return []
+
+    def open(self, port, baud=115200, exclusive=True):
         if self.holders(port):
             raise serialio.Busy(port.dev)
         return DemoSerial(port, baud)

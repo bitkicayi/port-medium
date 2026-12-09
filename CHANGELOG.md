@@ -2,6 +2,11 @@
 
 the medium's session notes. names changed to protect the boards.
 
+## unreleased
+
+- `listen --follow` steps aside for flashers. it used to lock the port, so `pio run -t upload` got "busy" and the readme's "reconnects after every reflash" only came true if you closed the monitor first. now it drops the lock while following, watches `/proc` for esptool, `pio run -t upload`, `idf.py flash`, avrdude, `arduino-cli upload`, stm32flash and bossac, closes the port when one comes for it, and returns when it's gone. a plain `listen` still keeps the port to itself.
+- `listen --follow --reset` reboots the board again every time it comes back. it used to finish booting in the moment before the port could be reopened, so the boot log, the one thing you reflash to see, was gone. noticed on a real esp32-s3, unplugged and replugged in the name of science. if the board is already talking when it's reopened (a flasher's own hard reset, caught live), it's left alone: one boot log is plenty.
+
 ## 0.1.0
 
 - first séance.

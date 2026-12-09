@@ -31,8 +31,12 @@ port-medium
 # talk to the only board plugged in. the baud rate is guessed first
 port-medium listen
 
-# the usual evening: timestamps, a log, and it reconnects after every reflash
+# the usual evening: leave it running, flash from another terminal as often as you like.
+# it steps aside when the flasher shows up and comes back when it leaves
 port-medium listen esp-cam -b 115200 --time --follow --log run.log
+
+# same, but every time it comes back it gets rebooted once more, so the boot log isn't missed
+port-medium listen esp-cam -b 115200 --follow --reset
 
 # what speed is it talking at? listens at every rate and scores how much it sounds like words
 port-medium baud ttyUSB0
@@ -65,6 +69,15 @@ port-medium doctor
 port-medium --demo
 ```
 
+## flashing while it listens
+
+a serial port only has one pair of ears. if two programs read it at once, each one gets half the conversation, and the flasher's half is the one that matters. so a plain `listen` locks the port, and `esptool` or `pio run -t upload` gets "busy" until you close it.
+
+with `--follow` it doesn't lock. instead it watches for flashers (esptool, `pio run -t upload`, `idf.py flash`, avrdude, `arduino-cli upload`, stm32flash, bossac) and politely leaves the room when one comes for its port, or for no port in particular, since those pick one by themselves. when the flasher is done it comes back, and with `--reset` it reboots the board so you see the new firmware's first words. flashers aimed at another port are ignored.
+
+it notices them a few times a second by reading `/proc`, which usually beats them to the port: they spend longer than that just waking up. a very fast one might catch it mid-sentence; flashers retry their first handshake anyway, so you'll at most see a line like "connecting…" one more time.
+without `--follow` nothing changes: the port is locked, and the flasher is told so.
+
 a port can be `ttyUSB0`, `USB0`, `/dev/ttyACM0`, a `/dev/serial/by-id/...` path or a name you gave it. with a single board plugged in you don't have to say which.
 in `listen`, whatever you type goes to the board when you press enter (`--eol crlf` if it wants windows line endings). it also reads from a pipe: `echo "AT" | port-medium listen`. ctrl+c ends the séance.
 
@@ -90,6 +103,8 @@ it speaks english, or turkish when your locale is turkish. `PM_LANG=en` or `PM_L
 
 **permission denied.** `sudo usermod -aG dialout $USER`, then log out and back in. if you're already in the group and it still says no, your session is older than your membership: `doctor` notices that too.
 
+**device or resource busy, and it's my own `port-medium listen`.** it locks the port on purpose. run it with `--follow` and it makes room for flashers by itself.
+
 **device or resource busy.** another monitor has it. `port-medium free ttyUSB0` names it and asks it to quit. the arduino ide's serial monitor, `pio device monitor` and a `screen` in a forgotten tab are the usual suspects.
 
 **`baud` hears only noise at every speed.** the board's tx might be wired to the adapter's tx (it should be rx), or the board runs at something unusual. `--patience 3` for boards that only talk every few seconds.
@@ -97,6 +112,10 @@ it speaks english, or turkish when your locale is turkish. `PM_LANG=en` or `PM_L
 **`baud` hears silence.** many boards only talk while booting: `--reset`. if that doesn't help either, it's waiting to be spoken to, or it isn't running at all.
 
 **the esp32 reboots when i connect.** that's its auto-reset circuit reacting to the serial lines, and every monitor triggers it. it's a feature with poor timing.
+
+**`listen --follow` came back, but the boot log is missing.** the board booted in the fraction of a second before the port could be opened again. add `--reset` and it gets rebooted once more on every return, this time with someone listening.
+
+**the flasher waited, or `listen --follow` didn't step aside.** it only knows the flashers listed above. anything else, close the monitor yourself, or tell me which one it was.
 
 **`listen --follow` didn't come back after reflashing.** esp32-s3/c3 boards change usb identity in download mode. once the flasher lets go and the board restarts, it comes back. if the board has no serial number and you plugged it into a different socket, it's a different socket.
 

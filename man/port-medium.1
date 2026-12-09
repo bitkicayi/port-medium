@@ -85,6 +85,21 @@ When the board is unplugged, reflashed or reset into a new usb identity, wait
 for it and reconnect.
 The board is recognized by its serial number, or by its usb socket when it has
 none.
+While following, the port is not locked, and when a flasher (esptool,
+.BR "pio run \-t upload" ,
+.BR "idf.py flash" ,
+avrdude,
+.BR "arduino\-cli upload" ,
+stm32flash, bossac) comes for this port, or for no port in particular, the
+port is closed until the flasher exits.
+Flashers aimed at other ports are ignored.
+Without
+.B \-\-follow
+the port is locked and flashers get "busy".
+With
+.BR \-\-reset ,
+it is rebooted again each time it comes back, because it has usually finished
+booting before the port can be opened, and the boot log would be lost.
 .TP
 .BR \-\-eol " {" lf | crlf | cr | none }
 What ends a line sent to the board.
