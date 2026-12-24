@@ -98,6 +98,9 @@ MSG: dict[str, tuple[str, str]] = {
     "h_demo": ("a made-up desk with four boards on it (safe, touches nothing)",
                "üstünde dört kart olan uydurma bir masa (güvenli, hiçbir şeye dokunmaz)"),
     "h_json": ("machine-readable output", "makinenin okuyacağı çıktı"),
+    "h_json_lines": ("one json object per line, as it happens", "olay oldukça satır başına bir json nesnesi"),
+    "h_exec": ("shell command to run when a board arrives. the board is in $PM_DEV, $PM_NAME, $PM_USB_ID, $PM_SERIAL",
+               "kart gelince çalışacak kabuk komutu. kart: $PM_DEV, $PM_NAME, $PM_USB_ID, $PM_SERIAL"),
     "h_port": ("ttyUSB0, USB0, /dev/ttyACM0 or a name you gave it. optional if only one board is here",
                "ttyUSB0, USB0, /dev/ttyACM0 ya da verdiğin ad. tek kart varsa gerekmez"),
     "h_baud": ("baud rate (default: guessed)", "baud hızı (varsayılan: tahmin edilir)"),
@@ -257,6 +260,8 @@ MSG: dict[str, tuple[str, str]] = {
     # ---- watch
     "watching": ("watching. plug something in. ctrl+c to stop.", "izleniyor. bir şey tak. durdurmak için ctrl+c."),
     "arrived": ("arrived:", "geldi:"),
+    "exec_run": ("running: {cmd}", "çalıştırılıyor: {cmd}"),
+    "exec_failed": ("`{cmd}` ended with {code}.", "`{cmd}` {code} ile bitti."),
     "departed": ("left:", "gitti:"),
 
     # ---- doctor

@@ -162,6 +162,16 @@ what to do instead.
 .TP
 .B watch
 Print a line whenever a board arrives or leaves, until Ctrl+C.
+.B \-\-json
+prints one json object per line instead, with an
+.I event
+of present, arrived or left.
+.BI \-\-exec " COMMAND"
+runs a shell command for each board that arrives, once it can be opened (or
+after three seconds).
+The board is described in the environment: PM_DEV, PM_PORT, PM_NAME, PM_USB_ID,
+PM_SERIAL and PM_CHIP.
+Quote them; a usb device chooses its own serial number.
 .TP
 .B doctor
 Checks the usual reasons a board is invisible or unreachable: the dialout

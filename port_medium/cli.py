@@ -8,6 +8,7 @@ import os
 import re
 import select
 import signal
+import subprocess
 import sys
 import time
 
@@ -555,6 +556,44 @@ def cmd_free(a, world):
 
 # ---------------------------------------------------------------- watch
 
+class Errands:
+    """--exec: a command for every board that arrives, once udev has finished dressing it."""
+    PATIENCE = 3.0              # seconds to wait for permissions before running it anyway
+
+    def __init__(self, cmd, world, out):
+        self.cmd, self.world, self.out = cmd, world, out
+        self.waiting, self.running = {}, []
+
+    def tick(self, now):
+        """Called with every look, before the new arrivals are added: a board gets at least one look to settle."""
+        for k, deadline in list(self.waiting.items()):
+            if k not in now:
+                del self.waiting[k]                   # left before we got to it
+            elif self.world.can_open(now[k]) or time.monotonic() > deadline:
+                del self.waiting[k]
+                self.run(now[k])
+        for job in list(self.running):
+            if job.poll() is not None:
+                self.running.remove(job)
+                if job.returncode:
+                    err(paint(_("exec_failed", cmd=self.cmd, code=job.returncode), "31", sys.stderr))
+
+    def add(self, k):
+        self.waiting[k] = time.monotonic() + self.PATIENCE
+
+    def run(self, p):
+        say(dim(_("exec_run", cmd=self.cmd), self.out), self.out)
+        if self.world.demo:
+            say(_("demo_nothing"), self.out)
+            return
+        aliases = [ln for ln in p.links if not ln.startswith("/dev/serial/")]
+        # through the environment, never pasted into the command: a usb device picks its own serial number
+        env = dict(os.environ, PM_DEV=p.dev, PM_PORT=p.name, PM_NAME=os.path.basename(aliases[0]) if aliases else "",
+                   PM_USB_ID=f"{p.vid}:{p.pid}" if p.vid else "", PM_SERIAL=p.serial or "", PM_CHIP=p.chip or "")
+        self.running.append(subprocess.Popen(self.cmd, shell=True, env=env, stdin=subprocess.DEVNULL,
+                                             stdout=2 if self.out is sys.stderr else None))
+
+
 def cmd_watch(a, world):
     frames = iter(world.watch_frames()) if world.demo else None
 
@@ -572,23 +611,36 @@ def cmd_watch(a, world):
     def stamp():
         return dim(time.strftime("%H:%M:%S"))
 
+    def tell(event, p, text):
+        if a.json:
+            when = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+            say(json.dumps({"event": event, "time": when, **p.as_json()}, ensure_ascii=False))
+        else:
+            say(f"{stamp()}   {text}")
+
+    errands = Errands(a.exec, world, sys.stderr if a.json else sys.stdout) if a.exec else None
     try:
         seen = {(p.name, p.identity): p for p in current()}
         for p in seen.values():
-            say(f"{stamp()}   {dim('·')} {line(p)}")
-        say(dim(_("watching")))
+            tell("present", p, f"{dim('·')} {line(p)}")
+        if not a.json:
+            say(dim(_("watching")))
         while True:
             world.sleep(0.8 if world.demo else 0.4)
             now = {(p.name, p.identity): p for p in current()}
+            if errands:
+                errands.tick(now)
             for k in now.keys() - seen.keys():
-                say(f"{stamp()}   {paint('+', '32')} {_('arrived')} {line(now[k])}")
-                for al in [ln for ln in now[k].links if not ln.startswith("/dev/serial/")]:
+                tell("arrived", now[k], f"{paint('+', '32')} {_('arrived')} {line(now[k])}")
+                if errands:
+                    errands.add(k)
+                for al in [] if a.json else [ln for ln in now[k].links if not ln.startswith("/dev/serial/")]:
                     say(" " * 14 + _("aka", names=al))
             for k in seen.keys() - now.keys():
-                say(f"{stamp()}   {paint('-', '31')} {_('departed')} {seen[k].name}")
+                tell("left", seen[k], f"{paint('-', '31')} {_('departed')} {seen[k].name}")
             seen = now
     except KeyboardInterrupt:
-        if not world.demo:
+        if not world.demo and not a.json:
             say()
         return EXIT_OK
 
@@ -681,7 +733,9 @@ def build_parser():
     s = cmd("free", "c_free")
     s.add_argument("port", nargs="?", help=_("h_port"))
     s.add_argument("-y", "--yes", action="store_true", help=_("h_yes"))
-    cmd("watch", "c_watch")
+    s = cmd("watch", "c_watch")
+    s.add_argument("--json", action="store_true", help=_("h_json_lines"))
+    s.add_argument("--exec", metavar="COMMAND", help=_("h_exec"))
     s = cmd("doctor", "c_doctor")
     s.add_argument("--json", action="store_true", help=_("h_json"))
     return ap

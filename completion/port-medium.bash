@@ -34,7 +34,7 @@ _port_medium() {
         --eol) COMPREPLY=($(compgen -W "lf crlf cr none" -- "$cur")); return ;;
         -b|--baud) COMPREPLY=($(compgen -W "9600 19200 38400 57600 74880 115200 230400 460800 921600" -- "$cur")); return ;;
         --log) COMPREPLY=($(compgen -f -- "$cur")); return ;;
-        --patience|-g|--grep) return ;;
+        --patience|-g|--grep|--exec) return ;;
         --forget)
             [[ -r /etc/udev/rules.d/99-port-medium.rules ]] &&
                 COMPREPLY=($(compgen -W "$(sed -n 's/.*SYMLINK+="\([^"]*\)".*/\1/p' /etc/udev/rules.d/99-port-medium.rules)" -- "$cur"))
@@ -53,6 +53,7 @@ _port_medium() {
         baud) opts="--reset --patience --json" ;;
         name) opts="--forget --dry-run -y --yes" ;;
         free) opts="-y --yes" ;;
+        watch) opts="--json --exec" ;;
         doctor) opts="--json" ;;
         *) opts="" ;;
     esac

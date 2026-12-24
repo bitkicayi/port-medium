@@ -65,6 +65,9 @@ port-medium free ttyUSB0
 # say it when something arrives or leaves
 port-medium watch
 
+# and do something about it. the board is in $PM_DEV, $PM_NAME, $PM_USB_ID, $PM_SERIAL
+port-medium watch --exec 'notify-send "$PM_DEV is here"'
+
 # nothing shows up at all
 port-medium doctor
 
@@ -84,7 +87,7 @@ without `--follow` nothing changes: the port is locked, and the flasher is told 
 a port can be `ttyUSB0`, `USB0`, `/dev/ttyACM0`, a `/dev/serial/by-id/...` path or a name you gave it. with a single board plugged in you don't have to say which.
 in `listen`, whatever you type goes to the board when you press enter (`--eol crlf` if it wants windows line endings). it also reads from a pipe: `echo "AT" | port-medium listen`. ctrl+c ends the séance.
 
-`--json` on `list`, `baud` and `doctor` for scripts. exit codes: `0` fine, `1` failed, `2` usage, `3` no such port, `4` busy.
+`--json` on `list`, `baud` and `doctor` for scripts, and on `watch`, one object per line. exit codes: `0` fine, `1` failed, `2` usage, `3` no such port, `4` busy.
 
 it speaks english, or turkish when your locale is turkish. `PM_LANG=en` or `PM_LANG=tr` overrules the locale.
 

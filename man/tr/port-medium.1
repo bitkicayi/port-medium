@@ -157,6 +157,16 @@ yapılacağını söyler.
 .TP
 .B watch
 Bir kart geldiğinde ya da gittiğinde bir satır yazar, Ctrl+C'ye kadar.
+.B \-\-json
+bunun yerine satır başına bir json nesnesi yazar;
+.I event
+alanı present, arrived ya da left olur.
+.BI \-\-exec " KOMUT"
+gelen her kart için, kart açılabilir olunca (ya da üç saniye sonra) bir kabuk
+komutu çalıştırır.
+Kart ortam değişkenlerindedir: PM_DEV, PM_PORT, PM_NAME, PM_USB_ID, PM_SERIAL ve
+PM_CHIP.
+Tırnak içinde kullan; bir usb aygıtı seri numarasını kendi seçer.
 .TP
 .B doctor
 Bir kartın görünmemesinin ya da açılamamasının olağan nedenlerine bakar:
