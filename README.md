@@ -20,7 +20,9 @@ make install
 if your terminal still forgets the command, add `$HOME/.local/bin` to its `PATH`.
 `make uninstall` sends it back. or skip installation and run `python3 -m port_medium` from the clone.
 
-it's python 3.10 and the standard library. no pyserial, no pip, no virtualenv. you need to be in the `dialout` group to touch serial ports, which `port-medium doctor` checks for you.
+prefer pipx? `pipx install git+https://github.com/bitkicayi/port-medium`. that brings both commands, and the man page if your pipx is recent enough to link those, but no tab completion. pick one of the two, they'd put the same file in `~/.local/bin`.
+
+it's python 3.10 or newer and the standard library. no pyserial, no pip, no virtualenv. you need to be in the `dialout` group to touch serial ports, which `port-medium doctor` checks for you.
 
 ## the séance
 
@@ -155,5 +157,5 @@ make lint   # pyflakes, bash -n on the completion, man --warnings on both man pa
 make demo   # redraws docs/demo.gif (needs vhs)
 ```
 
-the tests also refuse a message without a turkish translation. ci runs all of it on ubuntu 22.04.
+the tests also refuse a message without a turkish translation. ci runs all of it on ubuntu 22.04 and 24.04, and the tests on python 3.14 too.
 history lives in [CHANGELOG.md](CHANGELOG.md).
