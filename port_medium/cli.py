@@ -258,20 +258,21 @@ class Typed:
         return line.rstrip(b"\r")
 
 
-def _wait_for_return(world, ident, timeout=None):
-    start = time.monotonic()
-    while timeout is None or time.monotonic() - start < timeout:
-        for p in world.ports():
-            if p.identity == ident:
-                return p
+def _wait_for_return(world, port, left=True):
+    while True:
+        if port.kind == "other":                 # not in /sys, so it's looked up by its path
+            back = world.again(port, left)
+        else:
+            back = next((p for p in world.ports() if p.identity == port.identity), None)
+        if back:
+            return back
         world.sleep(0.3)
-    return None
 
 
 def _come_back(world, p, rate, a, show, flashed=False):
     """Wait for the board (same serial number, or same socket), reopen it, and reboot it if asked,
     unless it's already talking: a flasher's own hard reset is often caught live."""
-    back = _wait_for_return(world, p.identity)
+    back = _wait_for_return(world, p, left=not flashed)
     for _try in range(40):                   # udev needs a moment for permissions, a flasher to let go
         try:
             ser = world.open(back, rate, exclusive=False)
@@ -350,6 +351,9 @@ def cmd_listen(a, world):
                 ser.close()
                 err("\n" + paint(_("left", port=p.name), "33", sys.stderr))
                 if not a.follow:
+                    return EXIT_NOPORT
+                if p.dev.startswith("/dev/pts/"):
+                    err(dim(_("pty_gone"), sys.stderr))
                     return EXIT_NOPORT
                 err(dim(_("waiting_return"), sys.stderr))
                 ser, p = _come_back(world, p, rate, a, show)

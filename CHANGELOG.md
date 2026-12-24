@@ -8,6 +8,7 @@ the medium's session notes. names changed to protect the boards.
 - it looks at which program is running, not at which words are in its command line. `vim esptool.py` and `man avrdude` used to send the medium out of the room until you closed them. a firmware path with a folder called `dev` in it is no longer mistaken for a port either.
 - several lines piped into `listen` at once all reach the board. only the first one did, for as long as the pipe stayed open.
 - `listen --follow` on a built-in uart comes back to the same one. they all looked alike, so `ttyS4` could return as `ttyS0`.
+- `listen --follow` on something that isn't a usb port, like a socat link, comes back when the link is made again. it used to wait forever. a bare `/dev/pts/3` isn't waited for: that number goes to somebody else's terminal next.
 - exit code `4` means busy and nothing else. permission denied and other failures to open a port are `1`, as the readme always claimed.
 - a `--log` file that can't be written, an impossible `--baud`, and a device that isn't a serial port get a sentence instead of a python traceback.
 

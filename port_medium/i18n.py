@@ -196,6 +196,8 @@ MSG: dict[str, tuple[str, str]] = {
     "left": ("{port} left. (unplugged, rebooted into something else, or the cable gave up)",
              "{port} gitti. (çıkarıldı, başka bir şey olarak yeniden başladı ya da kablo pes etti)"),
     "waiting_return": ("waiting for it to come back…", "geri dönmesi bekleniyor…"),
+    "pty_gone": ("a pty doesn't come back: its number goes to the next terminal that opens. not waiting.",
+                 "bir pty geri dönmez: numarası sıradaki terminale verilir. beklenmiyor."),
     "returned": ("it's back, as {port}.", "döndü, {port} olarak."),
     "reset_again": ("it booted before i got here. rebooting it once more for the boot log.",
                     "ben gelmeden açılmış. açılış logu için bir kez daha yeniden başlatılıyor."),

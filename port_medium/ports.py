@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
 from dataclasses import asdict, dataclass, field
 
@@ -29,6 +30,7 @@ class Port:
     chip: str | None = None
     boards: str | None = None
     native: bool = False
+    mark: tuple | None = field(default=None, repr=False)     # which incarnation of an exotic device this is
 
     @property
     def identity(self) -> tuple:
@@ -41,6 +43,7 @@ class Port:
 
     def as_json(self) -> dict:
         d = asdict(self)
+        del d["mark"]
         d["usb_id"] = f"{self.vid}:{self.pid}" if self.vid else None
         return d
 
@@ -124,6 +127,27 @@ def scan(root: str = "/") -> list[Port]:
     return sorted(ports, key=lambda p: p.kind != "usb")      # the boards first, the motherboard after
 
 
+def exotic(path: str, root: str = "/") -> Port | None:
+    """A character device sysfs doesn't list: a pty, a socat link."""
+    full = os.path.join(root, path.lstrip("/"))
+    try:
+        if not stat.S_ISCHR(os.stat(full).st_mode):
+            return None
+        st = os.lstat(full)
+    except OSError:
+        return None
+    return Port(name=path, dev=path, kind="other", mark=(st.st_ino, st.st_ctime_ns))
+
+
+def again(port: Port, left: bool = True, root: str = "/") -> Port | None:
+    """The same exotic device, if it's here. After it left, a link counts only once it's been made anew:
+    a stale one may point at a pty number that belongs to somebody else's terminal by now."""
+    back = exotic(port.dev, root)
+    if back and left and back.mark == port.mark and os.path.islink(os.path.join(root, port.dev.lstrip("/"))):
+        return None
+    return back
+
+
 class NotFound(Exception):
     pass
 
@@ -153,12 +177,9 @@ def resolve(arg: str | None, ports: list[Port], root: str = "/") -> Port:
     for p in ports:
         if path in p.links:
             return p
-    import stat
-    try:
-        if arg.startswith("/") and stat.S_ISCHR(os.stat(os.path.join(root, arg.lstrip("/"))).st_mode):
-            return Port(name=arg, dev=arg, kind="other")   # a pty, socat, something exotic
-    except OSError:
-        pass
+    port = exotic(arg, root) if arg.startswith("/") else None
+    if port:
+        return port
     raise NotFound(arg)
 
 

@@ -1,6 +1,7 @@
 import contextlib
 import io
 import os
+import threading
 import unittest
 
 from port_medium import cli, serialio
@@ -52,6 +53,19 @@ class ExitCodes(unittest.TestCase):
         self.assertEqual(self.refuse(serialio.Busy("/dev/ttyACM0")), cli.EXIT_BUSY)
         self.assertEqual(self.refuse(PermissionError(13, "Permission denied")), cli.EXIT_ERR)
         self.assertEqual(self.refuse(OSError(5, "Input/output error")), cli.EXIT_ERR)
+
+
+class Pty(unittest.TestCase):
+    def test_follow_does_not_wait_for_a_dead_pty(self):
+        m, s = os.openpty()
+        name = os.ttyname(s)
+        os.close(s)
+        t = threading.Timer(1.0, os.close, (m,))
+        t.start()
+        r = run_cli("listen", name, "-b", "115200", "--follow", "--no-input")
+        t.join()
+        self.assertEqual(r.returncode, cli.EXIT_NOPORT)
+        self.assertIn("not waiting", r.stderr)
 
 
 class BadInput(unittest.TestCase):
