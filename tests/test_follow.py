@@ -99,6 +99,19 @@ class Follow(unittest.TestCase):
         self.assertIn("it's back, as ttyACM0", err)
         self.assertIn("rebooting it once more", err)
 
+    def test_reset_starts_with_a_clean_slate(self):
+        desk = Desk()
+        orig = desk.open
+
+        def open_(port, baud=115200, exclusive=True):
+            s = orig(port, baud, exclusive)
+            s.chatty = b"tick 44\r\ntick 45\r\n"        # kept by the usb chip since the last session
+            return s
+        desk.open = open_
+        out = io.StringIO()
+        listen(desk, stdout=out, reset=True)
+        self.assertEqual((desk.opened[0].resets, out.getvalue()), (1, ""))
+
     def test_no_reset_means_no_reset(self):
         rc, desk, err = listen()
         self.assertEqual([s.resets for s in desk.opened], [0, 0])

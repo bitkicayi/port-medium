@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import contextlib
 import json
 import os
 import re
@@ -509,6 +510,8 @@ def _listen_to(a, world, p, ser, show, typed):
         if p.native:
             note(dim(_("native_any_baud", port=p.name), sys.stderr))
         if a.reset:
+            with contextlib.suppress(serialio.Gone):     # if it's gone, the first read will say so
+                ser.read_for(0.15)                       # what the usb chip saved up while nobody listened: old news
             ser.reset()
         started = time.monotonic()
         next_look = 0.0
