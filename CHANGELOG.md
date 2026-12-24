@@ -4,6 +4,7 @@ the medium's session notes. names changed to protect the boards.
 
 ## unreleased
 
+- `listen --grep REGEX` shows only the lines that match, with the match in red. `--log` still gets everything.
 - `listen --follow` knows more flashers: `espflash flash` (and `cargo espflash`), `esphome run`, `west flash`, `picotool load` and teensy_loader_cli. the last two only talk to native usb boards, so a board behind a usb-uart chip keeps its listener. esphome updating over wifi is left to it.
 - it looks at which program is running, not at which words are in its command line. `vim esptool.py` and `man avrdude` used to send the medium out of the room until you closed them. a firmware path with a folder called `dev` in it is no longer mistaken for a port either.
 - several lines piped into `listen` at once all reach the board. only the first one did, for as long as the pipe stayed open.

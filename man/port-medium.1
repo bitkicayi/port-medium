@@ -76,6 +76,12 @@ Timestamp every line.
 .B \-\-hex
 Show bytes in hex.
 .TP
+.BR \-g ", " \-\-grep " " \fIREGEX\fP
+Only show lines matching the (python) regular expression, once they are complete.
+The match is highlighted on a terminal, and
+.B \-\-log
+still gets everything.
+.TP
 .BI \-\-log " FILE"
 Also append the raw bytes to
 .IR FILE .

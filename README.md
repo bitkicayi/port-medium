@@ -47,6 +47,9 @@ port-medium baud ttyUSB0 --reset
 # 74880 works too, for esp8266 boot messages nobody else can read
 port-medium listen ttyUSB0 -b 74880 --reset
 
+# only the lines you care about. the log file still gets all of them
+port-medium listen esp-cam --grep 'wifi|heap' --log run.log
+
 # it doesn't speak text. fine
 port-medium listen ttyUSB0 --hex
 

@@ -105,6 +105,8 @@ MSG: dict[str, tuple[str, str]] = {
                 "önce kartı yeniden başlat (esp32 ve arduino otomatik reset)"),
     "h_time": ("timestamp every line", "her satırın başına saat koy"),
     "h_hex": ("show bytes in hex, for boards that don't speak text", "baytları hex göster, metin konuşmayan kartlar için"),
+    "h_grep": ("only show lines that match (--log still gets everything)",
+               "sadece eşleşen satırları göster (--log yine her şeyi alır)"),
     "h_log": ("also append everything raw to FILE", "her şeyi ham haliyle FILE dosyasına da ekle"),
     "h_follow": ("when it's unplugged or reflashed, wait and reconnect. steps aside for flashers "
                  "(esptool, pio upload, idf.py flash, avrdude). with --reset: reboot it again on return",
@@ -165,6 +167,8 @@ MSG: dict[str, tuple[str, str]] = {
     "busy_free": ("`port-medium free {port}` makes them let go.", "`port-medium free {port}` bıraktırır."),
     "no_access_long": ("no permission for {port}. you're probably not in the dialout group: `port-medium doctor`.",
                        "{port} için izin yok. büyük ihtimalle dialout grubunda değilsin: `port-medium doctor`."),
+    "grep_hex": ("--grep looks for text, --hex shows bytes. pick one.",
+                 "--grep metin arar, --hex bayt gösterir. birini seç."),
     "log_failed": ("can't write the log to {path}: {err}", "log {path} dosyasına yazılamıyor: {err}"),
     "open_failed": ("couldn't open {port}: {err}", "{port} açılamadı: {err}"),
 

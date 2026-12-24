@@ -5,6 +5,7 @@ import argparse
 import codecs
 import json
 import os
+import re
 import select
 import signal
 import sys
@@ -205,11 +206,17 @@ def _clean(text):
     return "".join(c for c in text if c >= " " or c in "\n\r\t\x1b")
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+LONGEST = 4096                  # a "line" that never ends is shown in pieces
+
+
 class Printer:
-    def __init__(self, stamps, hexmode, log):
-        self.stamps, self.hex, self.log = stamps, hexmode, log
+    """The board's voice on stdout. Live, half lines included, unless it has to see a whole line to decide."""
+    def __init__(self, stamps, hexmode, log, grep=None):
+        self.stamps, self.hex, self.log, self.grep = stamps, hexmode, log, grep
         self.dec = codecs.getincrementaldecoder("utf-8")("replace")
         self.at_start = True
+        self.partial, self.began = "", None
 
     def __call__(self, data):
         if self.log:
@@ -220,22 +227,46 @@ class Printer:
                 chunk = data[i:i + 16]
                 txt = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
                 sys.stdout.write(f"{chunk.hex(' '):<48}  {dim(txt)}\n")
-            sys.stdout.flush()
-            return
-        text = _clean(self.dec.decode(data))
+        else:
+            text = _clean(self.dec.decode(data))
+            if self.grep:
+                self._by_line(text)
+            else:
+                self._live(text)
+        sys.stdout.flush()
+
+    def _stamp(self, t):
+        return dim(time.strftime("%H:%M:%S", time.localtime(t)) + f".{int(t % 1 * 1000):03d} ") if self.stamps else ""
+
+    def _live(self, text):
         if self.stamps:
             out = []
             for ch in text.replace("\r\n", "\n").replace("\r", ""):
                 if self.at_start:
-                    t = time.time()
-                    out.append(dim(time.strftime("%H:%M:%S", time.localtime(t)) + f".{int(t % 1 * 1000):03d} "))
+                    out.append(self._stamp(time.time()))
                     self.at_start = False
                 out.append(ch)
                 if ch == "\n":
                     self.at_start = True
             text = "".join(out)
         sys.stdout.write(text)
-        sys.stdout.flush()
+
+    def _by_line(self, text):
+        for piece in re.findall(r"[^\n]*\n|[^\n]+", text):
+            if not self.partial:
+                self.began = time.time()
+            self.partial += piece
+            if piece.endswith("\n") or len(self.partial) >= LONGEST:
+                self.flush()
+
+    def flush(self):
+        """Whatever is still waiting for its newline."""
+        line, self.partial = self.partial.strip("\r\n"), ""
+        if line and self.grep.search(_ANSI.sub("", line)):
+            if "\x1b" not in line:              # the board's own colors win
+                line = self.grep.sub(lambda m: paint(m[0], "1;31") if m[0] else "", line)
+            sys.stdout.write(self._stamp(self.began) + line + "\n")
+            sys.stdout.flush()
 
 
 EOLS = {"lf": "\n", "crlf": "\r\n", "cr": "\r", "none": ""}
@@ -299,6 +330,9 @@ def _come_back(world, p, rate, a, show, flashed=False):
 
 
 def cmd_listen(a, world):
+    if a.grep and a.hex:
+        err(_("grep_hex"))
+        return EXIT_USAGE
     p = pick(world, a.port)
     rate = a.baud
     # following: no exclusive lock, so a flasher can open the port; we step aside when we see it
@@ -329,7 +363,7 @@ def cmd_listen(a, world):
         + "  " + dim(_("listen_keys"), sys.stderr))
     if p.native:
         err(dim(_("native_any_baud", port=p.name), sys.stderr))
-    show = Printer(a.time, a.hex, log)
+    show = Printer(a.time, a.hex, log, a.grep)
     eol = EOLS[a.eol].encode()
     typed = None if a.no_input or sys.stdin is None or sys.stdin.closed else Typed(sys.stdin.fileno())
     if a.reset:
@@ -349,6 +383,7 @@ def cmd_listen(a, world):
                     ser.write(line + eol)
             except serialio.Gone:
                 ser.close()
+                show.flush()
                 err("\n" + paint(_("left", port=p.name), "33", sys.stderr))
                 if not a.follow:
                     return EXIT_NOPORT
@@ -377,6 +412,7 @@ def cmd_listen(a, world):
         err("\n" + dim(_("seance_over"), sys.stderr))
         return EXIT_OK
     finally:
+        show.flush()
         if ser:
             ser.close()
         if log:
@@ -594,6 +630,13 @@ def baud_rate(s):
     return n
 
 
+def regex(s):
+    try:
+        return re.compile(s)
+    except re.error as e:
+        raise ValueError(s) from e
+
+
 class _Help(argparse.RawDescriptionHelpFormatter):
     pass
 
@@ -620,6 +663,7 @@ def build_parser():
     s.add_argument("--reset", action="store_true", help=_("h_reset"))
     s.add_argument("-t", "--time", action="store_true", help=_("h_time"))
     s.add_argument("--hex", action="store_true", help=_("h_hex"))
+    s.add_argument("-g", "--grep", metavar="REGEX", type=regex, help=_("h_grep"))
     s.add_argument("--log", metavar="FILE", help=_("h_log"))
     s.add_argument("-f", "--follow", action="store_true", help=_("h_follow"))
     s.add_argument("--eol", choices=list(EOLS), default="lf", help=_("h_eol"))

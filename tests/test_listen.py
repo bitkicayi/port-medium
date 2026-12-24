@@ -1,8 +1,10 @@
 import contextlib
 import io
 import os
+import re
 import threading
 import unittest
+from unittest import mock
 
 from port_medium import cli, serialio
 from tests.helpers import run_cli
@@ -36,6 +38,44 @@ class Typed(unittest.TestCase):
         got = [self.typed.line() for _ in range(5)]
         self.assertEqual([x for x in got if x is not None], [b"one", b"two"])
         self.assertFalse(self.typed.open)
+
+
+class Grep(unittest.TestCase):
+    def show(self, pattern, *chunks, tty=False, **kw):
+        out = io.StringIO()
+        out.isatty = lambda: tty
+        log = io.BytesIO()
+        with contextlib.redirect_stdout(out), mock.patch.dict(os.environ):
+            os.environ.pop("NO_COLOR", None)
+            p = cli.Printer(kw.get("stamps", False), False, log, re.compile(pattern))
+            for c in chunks:
+                p(c)
+            p.flush()
+        self.assertEqual(log.getvalue(), b"".join(chunks))          # the log hears everything
+        return out.getvalue()
+
+    def test_lines_cut_in_half_are_still_lines(self):
+        self.assertEqual(self.show("err", b"ok\r\nan er", b"ror\r\nfine\r\nerr at the end"),
+                         "an error\nerr at the end\n")
+
+    def test_the_boards_colors_do_not_hide_a_match(self):
+        line = b"\x1b[0;31mE (3) wi\x1b[0mfi: no\x1b[0m\n"
+        self.assertEqual(self.show("wifi", line, tty=True), line.decode())
+
+    def test_highlight(self):
+        self.assertEqual(self.show("b+", b"abba\n", tty=True), "a\x1b[1;31mbb\x1b[0ma\n")
+        self.assertEqual(self.show("x*", b"axb\n", tty=True), "a\x1b[1;31mx\x1b[0mb\n")
+
+    def test_stamps_and_endless_lines(self):
+        self.assertRegex(self.show("a", b"a\n", stamps=True), r"^\d\d:\d\d:\d\d\.\d{3} a\n$")
+        self.assertEqual(self.show("a", b"a" * 5000).count("\n"), 1)
+
+    def test_command_line(self):
+        r = run_cli("listen", "ttyUSB0", "-b", "115200", "--demo", "--no-input", "--grep", "angle=-")
+        self.assertIn("angle=-0.12", r.stdout)
+        self.assertNotIn("angle=+", r.stdout)
+        self.assertEqual(run_cli("listen", "ttyUSB0", "--demo", "--grep", "(").returncode, 2)
+        self.assertEqual(run_cli("listen", "ttyUSB0", "--demo", "--grep", "a", "--hex").returncode, 2)
 
 
 class ExitCodes(unittest.TestCase):
