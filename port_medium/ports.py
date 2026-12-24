@@ -33,6 +33,8 @@ class Port:
     @property
     def identity(self) -> tuple:
         """What stays the same when the board is unplugged and comes back."""
+        if self.kind != "usb":
+            return (self.kind, self.name)            # soldered to the motherboard: the name is the socket
         if self.serial and not boards.weak_serial(self.serial):
             return (self.vid, self.pid, self.serial, self.interface)
         return (self.vid, self.pid, self.location, self.interface)

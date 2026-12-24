@@ -39,6 +39,10 @@ class Scan(unittest.TestCase):
         q = {p.name: p for p in self.ports}["ttyACM0"]
         self.assertIn("F4:12:FA:43:B1:08", q.identity)
 
+    def test_builtin_uarts_are_not_each_other(self):
+        a, b = [p for p in self.ports if p.kind == "uart"]
+        self.assertNotEqual(a.identity, b.identity)
+
     def test_resolve(self):
         r = lambda a: ports.resolve(a, self.ports, self.root).name  # noqa: E731
         self.assertEqual(r("ttyUSB0"), "ttyUSB0")

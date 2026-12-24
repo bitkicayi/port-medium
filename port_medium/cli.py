@@ -144,20 +144,21 @@ def _sample(b):
 
 
 def open_or_explain(world, p, baud=115200, exclusive=True):
+    """An open port, or a sentence about why not and the exit code that goes with it."""
     try:
         return world.open(p, baud, exclusive)
     except serialio.Busy:
         err(_("busy", port=p.name))
     except PermissionError:
         err(_("no_access_long", port=p.name))
-        return None
+        raise SystemExit(EXIT_ERR)
     except OSError as e:
         err(_("open_failed", port=p.name, err=e.strerror or e))
-        return None
+        raise SystemExit(EXIT_ERR)
     for line in holder_lines(world.holders(p), sys.stderr):
         err("  " + line)
     err(dim(_("busy_free", port=p.name), sys.stderr))
-    return None
+    raise SystemExit(EXIT_BUSY)
 
 
 def cmd_baud(a, world):
@@ -166,8 +167,6 @@ def cmd_baud(a, world):
         say(_("native_any_baud", port=p.name))
         return EXIT_OK
     ser = open_or_explain(world, p)
-    if not ser:
-        return EXIT_BUSY
     out = sys.stderr if a.json else sys.stdout
     if not a.json:
         say(_("probing", port=p.name) + (dim("  " + _("with_reset"), out) if a.reset else ""), out)
@@ -242,6 +241,23 @@ class Printer:
 EOLS = {"lf": "\n", "crlf": "\r\n", "cr": "\r", "none": ""}
 
 
+class Typed:
+    """Lines from stdin, one at a time, without waiting. Reads the fd itself: sys.stdin.readline() keeps
+    the rest of a burst in its own buffer, where select() can't see it."""
+    def __init__(self, fd):
+        self.fd, self.buf, self.open = fd, b"", True
+
+    def line(self):
+        if self.open and b"\n" not in self.buf and select.select([self.fd], [], [], 0)[0]:
+            data = os.read(self.fd, 4096)
+            self.open = bool(data)
+            self.buf += data
+        if b"\n" not in self.buf and (self.open or not self.buf):
+            return None
+        line, _nl, self.buf = self.buf.partition(b"\n")
+        return line.rstrip(b"\r")
+
+
 def _wait_for_return(world, ident, timeout=None):
     start = time.monotonic()
     while timeout is None or time.monotonic() - start < timeout:
@@ -250,15 +266,6 @@ def _wait_for_return(world, ident, timeout=None):
                 return p
         world.sleep(0.3)
     return None
-
-
-def _flasher_name(f):
-    """'esptool', 'pio', 'idf.py': the word in its command line that says what it is."""
-    for w in f.cmdline.split()[:4]:
-        b = os.path.basename(w)
-        if any(k in b for k in ("esptool", "pio", "platformio", "idf", "avrdude", "arduino-cli", "stm32flash", "bossac")):
-            return b
-    return f.comm
 
 
 def _come_back(world, p, rate, a, show, flashed=False):
@@ -295,8 +302,12 @@ def cmd_listen(a, world):
     rate = a.baud
     # following: no exclusive lock, so a flasher can open the port; we step aside when we see it
     ser = open_or_explain(world, p, rate or 115200, exclusive=not a.follow)
-    if not ser:
-        return EXIT_BUSY
+    try:
+        log = open(a.log, "ab") if a.log else None
+    except OSError as e:
+        ser.close()
+        err(_("log_failed", path=a.log, err=e.strerror or e))
+        return EXIT_ERR
     if not rate:
         if p.native:
             rate = 115200
@@ -317,10 +328,9 @@ def cmd_listen(a, world):
         + "  " + dim(_("listen_keys"), sys.stderr))
     if p.native:
         err(dim(_("native_any_baud", port=p.name), sys.stderr))
-    log = open(a.log, "ab") if a.log else None
     show = Printer(a.time, a.hex, log)
-    eol = EOLS[a.eol]
-    stdin_open = not sys.stdin.closed and not a.no_input
+    eol = EOLS[a.eol].encode()
+    typed = None if a.no_input or sys.stdin is None or sys.stdin.closed else Typed(sys.stdin.fileno())
     if a.reset:
         ser.reset()
     started = time.monotonic()
@@ -333,14 +343,9 @@ def cmd_listen(a, world):
                 data = ser.read(0.1)
                 if data:
                     show(data)
-                if stdin_open:
-                    r, _w, _x = select.select([sys.stdin], [], [], 0)
-                    if r:
-                        line = sys.stdin.readline()
-                        if not line:
-                            stdin_open = False
-                        else:
-                            ser.write((line.rstrip("\r\n") + eol).encode())
+                line = typed.line() if typed else None
+                if line is not None:
+                    ser.write(line + eol)
             except serialio.Gone:
                 ser.close()
                 err("\n" + paint(_("left", port=p.name), "33", sys.stderr))
@@ -357,7 +362,7 @@ def cmd_listen(a, world):
                 if fl:
                     ser.close()
                     f = fl[0]
-                    err("\n" + paint(_("step_aside", comm=_flasher_name(f), pid=f.pid, port=p.name), "35", sys.stderr))
+                    err("\n" + paint(_("step_aside", comm=f.name or f.comm, pid=f.pid, port=p.name), "35", sys.stderr))
                     while world.flashers(p):
                         world.sleep(0.3)
                     err(dim(_("flasher_done"), sys.stderr))
@@ -578,6 +583,13 @@ def cmd_doctor(a, world):
 
 # ---------------------------------------------------------------- parser
 
+def baud_rate(s):
+    n = int(s)
+    if not 0 < n < 2 ** 32:
+        raise ValueError(s)
+    return n
+
+
 class _Help(argparse.RawDescriptionHelpFormatter):
     pass
 
@@ -600,7 +612,7 @@ def build_parser():
     s.add_argument("--json", action="store_true", help=_("h_json"))
     s = cmd("listen", "c_listen", aliases=["monitor"])
     s.add_argument("port", nargs="?", help=_("h_port"))
-    s.add_argument("-b", "--baud", type=int, help=_("h_baud"))
+    s.add_argument("-b", "--baud", type=baud_rate, help=_("h_baud"))
     s.add_argument("--reset", action="store_true", help=_("h_reset"))
     s.add_argument("-t", "--time", action="store_true", help=_("h_time"))
     s.add_argument("--hex", action="store_true", help=_("h_hex"))

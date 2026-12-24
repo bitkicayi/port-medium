@@ -88,9 +88,14 @@ Takip sırasında port kilitlenmez; bir yükleyici (esptool,
 .BR "idf.py flash" ,
 avrdude,
 .BR "arduino\-cli upload" ,
-stm32flash, bossac) bu portu ya da belirli bir port belirtmeden herhangi birini
+.BR "espflash flash" ,
+.BR "esphome run" ,
+.BR "west flash" ,
+.BR "picotool load" ,
+teensy_loader_cli, stm32flash, bossac) bu portu ya da belirli bir port belirtmeden herhangi birini
 isterse, yükleyici bitene kadar port kapatılır.
-Başka portlara yönelen yükleyiciler yok sayılır.
+Başka portlara yönelen yükleyiciler yok sayılır; kart yerel usb'li değilse
+picotool ve teensy_loader_cli de öyle.
 .B \-\-follow
 olmadan port kilitlidir ve yükleyiciler "meşgul" yanıtı alır.
 .B \-\-reset

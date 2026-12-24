@@ -165,6 +165,7 @@ MSG: dict[str, tuple[str, str]] = {
     "busy_free": ("`port-medium free {port}` makes them let go.", "`port-medium free {port}` bıraktırır."),
     "no_access_long": ("no permission for {port}. you're probably not in the dialout group: `port-medium doctor`.",
                        "{port} için izin yok. büyük ihtimalle dialout grubunda değilsin: `port-medium doctor`."),
+    "log_failed": ("can't write the log to {path}: {err}", "log {path} dosyasına yazılamıyor: {err}"),
     "open_failed": ("couldn't open {port}: {err}", "{port} açılamadı: {err}"),
 
     # ---- baud

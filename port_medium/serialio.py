@@ -29,7 +29,7 @@ class Busy(Exception):
     pass
 
 
-class Unsupported(Exception):
+class Unsupported(OSError):
     pass
 
 
@@ -54,6 +54,9 @@ class Serial:
             a[6][termios.VTIME] = 0
             termios.tcsetattr(self.fd, termios.TCSANOW, a)
             self.set_baud(baud)
+        except termios.error as e:                    # not an OSError, though it looks like one
+            os.close(self.fd)
+            raise OSError(*e.args) from e
         except Exception:
             os.close(self.fd)
             raise
@@ -71,7 +74,7 @@ class Serial:
         except OSError:
             const = getattr(termios, f"B{baud}", None)
             if const is None:
-                raise Unsupported(baud)
+                raise Unsupported(errno.EINVAL, f"{baud} baud: {os.strerror(errno.EINVAL)}")
             a = termios.tcgetattr(self.fd)
             a[4] = a[5] = const
             termios.tcsetattr(self.fd, termios.TCSANOW, a)

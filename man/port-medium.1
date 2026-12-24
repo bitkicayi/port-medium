@@ -90,9 +90,14 @@ While following, the port is not locked, and when a flasher (esptool,
 .BR "idf.py flash" ,
 avrdude,
 .BR "arduino\-cli upload" ,
-stm32flash, bossac) comes for this port, or for no port in particular, the
+.BR "espflash flash" ,
+.BR "esphome run" ,
+.BR "west flash" ,
+.BR "picotool load" ,
+teensy_loader_cli, stm32flash, bossac) comes for this port, or for no port in particular, the
 port is closed until the flasher exits.
-Flashers aimed at other ports are ignored.
+Flashers aimed at other ports are ignored, and so are picotool and
+teensy_loader_cli when the board is not a native usb one.
 Without
 .B \-\-follow
 the port is locked and flashers get "busy".
