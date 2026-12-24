@@ -50,6 +50,9 @@ port-medium listen ttyUSB0 -b 74880 --reset
 # only the lines you care about. the log file still gets all of them
 port-medium listen esp-cam --grep 'wifi|heap' --log run.log
 
+# it crashed. which line was it on?
+port-medium listen esp-cam --elf .pio/build/esp32cam/firmware.elf
+
 # it doesn't speak text. fine
 port-medium listen ttyUSB0 --hex
 
@@ -90,6 +93,18 @@ in `listen`, whatever you type goes to the board when you press enter (`--eol cr
 `--json` on `list`, `baud` and `doctor` for scripts, and on `watch`, one object per line. exit codes: `0` fine, `1` failed, `2` usage, `3` no such port, `4` busy.
 
 it speaks english, or turkish when your locale is turkish. `PM_LANG=en` or `PM_LANG=tr` overrules the locale.
+
+## last words
+
+an esp32 that crashes leaves a note: `Backtrace: 0x42010a34:0x3fcebc50 0x42045d24:0x3fcebc90`. with `--elf firmware.elf`, `listen` translates it as it arrives:
+
+```
+its last words, translated:
+  0x42010a34  loop() at src/main.cpp:218
+  0x42045d24  app_main at cores/esp32/main.cpp:56
+```
+
+it reads esp32, s2 and s3 backtraces, the two addresses a c3 or c6 leaves instead, and the esp8266's `epc1`. the reading is done by `addr2line` from the toolchain that built the firmware, which it finds in platformio's, esp-idf's and the arduino ide's folders, or in your `PATH`. the elf is read again for every crash, so `--follow` keeps up with reflashing. if the board says it's running a different build than the elf, you're told not to trust the lines.
 
 ## how it knows
 

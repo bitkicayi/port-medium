@@ -82,6 +82,23 @@ The match is highlighted on a terminal, and
 .B \-\-log
 still gets everything.
 .TP
+.BI \-\-elf " FILE"
+Translate esp32 and esp8266 crash addresses into functions and line numbers,
+using the
+.I firmware.elf
+that is running on the board.
+Needs
+.B addr2line
+from the toolchain that built it, which is looked for in
+.BR PATH ,
+.IR ~/.platformio ,
+.I ~/.espressif
+and
+.IR ~/.arduino15 .
+Translations go to standard error, and
+.B \-\-grep
+never hides a crash.
+.TP
 .BI \-\-log " FILE"
 Also append the raw bytes to
 .IR FILE .

@@ -4,6 +4,7 @@ the medium's session notes. names changed to protect the boards.
 
 ## unreleased
 
+- `listen --elf firmware.elf` translates esp32 and esp8266 crashes into functions and line numbers as they happen, and says so when the board is running a different build than the elf.
 - `listen --grep REGEX` shows only the lines that match, with the match in red. `--log` still gets everything.
 - `watch --json` writes one object per line, and `watch --exec COMMAND` runs something for every board that arrives, with the board described in `$PM_DEV` and friends.
 - `listen --follow` knows more flashers: `espflash flash` (and `cargo espflash`), `esphome run`, `west flash`, `picotool load` and teensy_loader_cli. the last two only talk to native usb boards, so a board behind a usb-uart chip keeps its listener. esphome updating over wifi is left to it.

@@ -77,7 +77,7 @@ class Desk:
 
 def listen(desk=None, **kw):
     a = argparse.Namespace(port="ttyACM0", baud=115200, reset=False, time=False, hex=False, log=None,
-                           follow=True, eol="lf", no_input=True, grep=None)
+                           follow=True, eol="lf", no_input=True, grep=None, elf=None)
     vars(a).update(kw)
     desk = desk or Desk(unplug_at=2)
     err = io.StringIO()

@@ -80,6 +80,24 @@ Terminalde eşleşen yer renklendirilir;
 .B \-\-log
 yine her şeyi alır.
 .TP
+.BI \-\-elf " DOSYA"
+Kartta çalışan
+.I firmware.elf
+dosyasını kullanarak esp32 ve esp8266 çökme adreslerini fonksiyon ve satır
+numarasına çevir.
+Yazılımı derleyen araç zincirinin
+.B addr2line
+programı gerekir;
+.BR PATH ,
+.IR ~/.platformio ,
+.I ~/.espressif
+ve
+.I ~/.arduino15
+içinde aranır.
+Çeviriler standart hataya yazılır,
+.B \-\-grep
+bir çökmeyi asla gizlemez.
+.TP
 .BI \-\-log " DOSYA"
 Ham baytları
 .I DOSYA

@@ -33,7 +33,7 @@ _port_medium() {
         --lang) COMPREPLY=($(compgen -W "en tr" -- "$cur")); return ;;
         --eol) COMPREPLY=($(compgen -W "lf crlf cr none" -- "$cur")); return ;;
         -b|--baud) COMPREPLY=($(compgen -W "9600 19200 38400 57600 74880 115200 230400 460800 921600" -- "$cur")); return ;;
-        --log) COMPREPLY=($(compgen -f -- "$cur")); return ;;
+        --log|--elf) COMPREPLY=($(compgen -f -- "$cur")); return ;;
         --patience|-g|--grep|--exec) return ;;
         --forget)
             [[ -r /etc/udev/rules.d/99-port-medium.rules ]] &&
@@ -49,7 +49,7 @@ _port_medium() {
     local opts
     case $cmd in
         list|ls) opts="--json" ;;
-        listen|monitor) opts="-b --baud --reset -t --time --hex -g --grep --log -f --follow --eol --no-input" ;;
+        listen|monitor) opts="-b --baud --reset -t --time --hex -g --grep --elf --log -f --follow --eol --no-input" ;;
         baud) opts="--reset --patience --json" ;;
         name) opts="--forget --dry-run -y --yes" ;;
         free) opts="-y --yes" ;;

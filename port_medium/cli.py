@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from . import __version__, baud as baudmod, holders as holdersmod, i18n, names, ports as portsmod, serialio
+from . import __version__, baud as baudmod, crash, holders as holdersmod, i18n, names, ports as portsmod, serialio
 from .i18n import _
 
 PROG = "port-medium"
@@ -213,8 +213,8 @@ LONGEST = 4096                  # a "line" that never ends is shown in pieces
 
 class Printer:
     """The board's voice on stdout. Live, half lines included, unless it has to see a whole line to decide."""
-    def __init__(self, stamps, hexmode, log, grep=None):
-        self.stamps, self.hex, self.log, self.grep = stamps, hexmode, log, grep
+    def __init__(self, stamps, hexmode, log, grep=None, decoder=None):
+        self.stamps, self.hex, self.log, self.grep, self.crash = stamps, hexmode, log, grep, decoder
         self.dec = codecs.getincrementaldecoder("utf-8")("replace")
         self.at_start = True
         self.partial, self.began = "", None
@@ -230,6 +230,8 @@ class Printer:
                 sys.stdout.write(f"{chunk.hex(' '):<48}  {dim(txt)}\n")
         else:
             text = _clean(self.dec.decode(data))
+            if self.crash:
+                self.crash.hear(text)
             if self.grep:
                 self._by_line(text)
             else:
@@ -250,7 +252,24 @@ class Printer:
                 if ch == "\n":
                     self.at_start = True
             text = "".join(out)
+        elif text:
+            self.at_start = text.endswith("\n")
         sys.stdout.write(text)
+
+    def tick(self):
+        """Between reads: say what the crash decoder found, but not in the middle of the board's sentence."""
+        if self.crash:
+            for text in self.crash.answers(now=self.at_start):
+                title, *frames = text.split("\n")
+                err(("" if self.at_start else "\n") + "\n".join([paint(title, "33", sys.stderr), *frames]))
+                self.at_start = True
+
+    def finish(self):
+        self.flush()
+        if self.crash:
+            self.crash.finish()
+            self.at_start = True
+            self.tick()
 
     def _by_line(self, text):
         for piece in re.findall(r"[^\n]*\n|[^\n]+", text):
@@ -263,7 +282,7 @@ class Printer:
     def flush(self):
         """Whatever is still waiting for its newline."""
         line, self.partial = self.partial.strip("\r\n"), ""
-        if line and self.grep.search(_ANSI.sub("", line)):
+        if line and (self.grep.search(_ANSI.sub("", line)) or self.crash and self.crash.cares(line)):
             if "\x1b" not in line:              # the board's own colors win
                 line = self.grep.sub(lambda m: paint(m[0], "1;31") if m[0] else "", line)
             sys.stdout.write(self._stamp(self.began) + line + "\n")
@@ -290,7 +309,7 @@ class Typed:
         return line.rstrip(b"\r")
 
 
-def _wait_for_return(world, port, left=True):
+def _wait_for_return(world, port, left=True, meanwhile=lambda: None):
     while True:
         if port.kind == "other":                 # not in /sys, so it's looked up by its path
             back = world.again(port, left)
@@ -298,13 +317,14 @@ def _wait_for_return(world, port, left=True):
             back = next((p for p in world.ports() if p.identity == port.identity), None)
         if back:
             return back
+        meanwhile()
         world.sleep(0.3)
 
 
 def _come_back(world, p, rate, a, show, flashed=False):
     """Wait for the board (same serial number, or same socket), reopen it, and reboot it if asked,
     unless it's already talking: a flasher's own hard reset is often caught live."""
-    back = _wait_for_return(world, p, left=not flashed)
+    back = _wait_for_return(world, p, left=not flashed, meanwhile=show.tick)
     for _try in range(40):                   # udev needs a moment for permissions, a flasher to let go
         try:
             ser = world.open(back, rate, exclusive=False)
@@ -334,6 +354,14 @@ def cmd_listen(a, world):
     if a.grep and a.hex:
         err(_("grep_hex"))
         return EXIT_USAGE
+    if a.elf and a.hex:
+        err(_("elf_hex"))
+        return EXIT_USAGE
+    try:
+        decoder = crash.Decoder(a.elf) if a.elf else None
+    except crash.BadElf as e:
+        err(str(e))
+        return EXIT_ERR
     p = pick(world, a.port)
     rate = a.baud
     # following: no exclusive lock, so a flasher can open the port; we step aside when we see it
@@ -364,7 +392,7 @@ def cmd_listen(a, world):
         + "  " + dim(_("listen_keys"), sys.stderr))
     if p.native:
         err(dim(_("native_any_baud", port=p.name), sys.stderr))
-    show = Printer(a.time, a.hex, log, a.grep)
+    show = Printer(a.time, a.hex, log, a.grep, decoder)
     eol = EOLS[a.eol].encode()
     typed = None if a.no_input or sys.stdin is None or sys.stdin.closed else Typed(sys.stdin.fileno())
     if a.reset:
@@ -379,12 +407,14 @@ def cmd_listen(a, world):
                 data = ser.read(0.1)
                 if data:
                     show(data)
+                show.tick()
                 line = typed.line() if typed else None
                 if line is not None:
                     ser.write(line + eol)
             except serialio.Gone:
                 ser.close()
                 show.flush()
+                show.at_start = True
                 err("\n" + paint(_("left", port=p.name), "33", sys.stderr))
                 if not a.follow:
                     return EXIT_NOPORT
@@ -403,7 +433,9 @@ def cmd_listen(a, world):
                     ser.close()
                     f = fl[0]
                     err("\n" + paint(_("step_aside", comm=f.name or f.comm, pid=f.pid, port=p.name), "35", sys.stderr))
+                    show.at_start = True
                     while world.flashers(p):
+                        show.tick()
                         world.sleep(0.3)
                     err(dim(_("flasher_done"), sys.stderr))
                     ser, p = _come_back(world, p, rate, a, show, flashed=True)
@@ -413,7 +445,7 @@ def cmd_listen(a, world):
         err("\n" + dim(_("seance_over"), sys.stderr))
         return EXIT_OK
     finally:
-        show.flush()
+        show.finish()
         if ser:
             ser.close()
         if log:
@@ -716,6 +748,7 @@ def build_parser():
     s.add_argument("-t", "--time", action="store_true", help=_("h_time"))
     s.add_argument("--hex", action="store_true", help=_("h_hex"))
     s.add_argument("-g", "--grep", metavar="REGEX", type=regex, help=_("h_grep"))
+    s.add_argument("--elf", metavar="FILE", help=_("h_elf"))
     s.add_argument("--log", metavar="FILE", help=_("h_log"))
     s.add_argument("-f", "--follow", action="store_true", help=_("h_follow"))
     s.add_argument("--eol", choices=list(EOLS), default="lf", help=_("h_eol"))
