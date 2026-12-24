@@ -75,14 +75,14 @@ class Desk:
         pass
 
 
-def listen(desk=None, **kw):
+def listen(desk=None, stdout=None, **kw):
     a = argparse.Namespace(port=["ttyACM0"], baud=115200, reset=False, time=False, hex=False, log=None,
                            follow=True, eol="lf", no_input=True, grep=None, elf=None)
     vars(a).update(kw)
     desk = desk or Desk(unplug_at=2)
     err = io.StringIO()
     i18n.set_lang("en")
-    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(stdout or io.StringIO()):
         try:
             rc = cli.cmd_listen(a, desk)
         except SystemExit as e:                  # main() turns these into the exit code
@@ -144,6 +144,29 @@ class StepAside(unittest.TestCase):
         rc, desk, err = listen(desk, reset=True)
         self.assertEqual(desk.opened[1].resets, 0)
         self.assertNotIn("rebooting it once more", err)
+
+    def returns_with(self, chatty, **kw):
+        desk = Desk(flash_looks=2)
+        orig = desk.open
+
+        def open_(port, baud=115200, exclusive=True):
+            s = orig(port, baud, exclusive)
+            s.chatty = chatty
+            return s
+        desk.open = open_
+        out = io.StringIO()
+        listen(desk, stdout=out, **kw)
+        return desk.opened[1].resets, out.getvalue()
+
+    def test_noise_is_not_talking(self):
+        """A real esp32-s3 behind a ch343: the boot log, kept by the chip at esptool's 460800 baud."""
+        noise = b"x\x80x\xf8xxx\x80\x80x\xf0\x80xx\x80x\xfe" * 20
+        self.assertEqual(self.returns_with(noise, reset=True), (1, ""))
+        self.assertEqual(self.returns_with(b"\0", reset=True), (1, ""))
+        self.assertEqual(self.returns_with(noise), (0, ""))
+
+    def test_talking_is_not_booting(self):
+        self.assertEqual(self.returns_with(b"tick 7 heap=375556\r\n", reset=True), (1, "tick 7 heap=375556\r\n"))
 
     def test_without_follow_it_does_not_look(self):
         rc, desk, err = listen(Desk(flash_looks=5), follow=False)

@@ -11,6 +11,7 @@ the medium's session notes. names changed to protect the boards.
 - `pipx install git+https://github.com/bitkicayi/port-medium` works, man page included.
 - `listen --follow` knows more flashers: `espflash flash` (and `cargo espflash`), `esphome run`, `west flash`, `picotool load` and teensy_loader_cli. the last two only talk to native usb boards, so a board behind a usb-uart chip keeps its listener. esphome updating over wifi is left to it.
 - it looks at which program is running, not at which words are in its command line. `vim esptool.py` and `man avrdude` used to send the medium out of the room until you closed them. a firmware path with a folder called `dev` in it is no longer mistaken for a port either.
+- `listen --follow --reset` really shows the boot log after a flash. a usb chip can keep what it heard at the flasher's speed and hand it over later, and that noise, or a board that was simply busy printing, passed for a boot log. now only a boot log does, and the noise isn't shown. noticed on a real esp32-s3 behind a ch343.
 - several lines piped into `listen` at once all reach the board. only the first one did, for as long as the pipe stayed open.
 - `listen --follow` on a built-in uart comes back to the same one. they all looked alike, so `ttyS4` could return as `ttyS0`.
 - `listen --follow` on something that isn't a usb port, like a socat link, comes back when the link is made again. it used to wait forever. a bare `/dev/pts/3` isn't waited for: that number goes to somebody else's terminal next.

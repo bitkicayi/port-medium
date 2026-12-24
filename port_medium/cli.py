@@ -340,9 +340,12 @@ def _wait_for_return(world, port, left=True, meanwhile=lambda: None):
         world.sleep(0.3)
 
 
+_BOOTING = re.compile(rb"ESP-ROM:|rst:0x|\bets [A-Z][a-z]{2} ")      # how an esp's boot log begins
+
+
 def _come_back(world, p, rate, a, show, flashed=False):
     """Wait for the board (same serial number, or same socket), reopen it, and reboot it if asked,
-    unless it's already talking: a flasher's own hard reset is often caught live."""
+    unless its boot log is already coming in: a flasher's own hard reset is often caught live."""
     back = _wait_for_return(world, p, left=not flashed, meanwhile=show.tick)
     for _try in range(40):                   # udev needs a moment for permissions, a flasher to let go
         try:
@@ -354,14 +357,18 @@ def _come_back(world, p, rate, a, show, flashed=False):
         show.note(_("open_failed", port=back.name, err="?"))
         return None, back
     show.note(paint(_("returned", port=back.name), "32", sys.stderr))
+    try:
+        heard = ser.read_for(0.5)
+    except serialio.Gone:
+        heard = b""
+    # after a flash, the usb chip may hand over what it heard at the flasher's speed. that's noise, not the board
+    if heard and (not flashed or a.hex or baudmod.score(heard) >= 0.85):
+        show(heard)
     if a.reset:
-        try:
-            heard = ser.read_for(0.5)
-        except serialio.Gone:
-            heard = b""
-        if heard:
-            show(heard)                      # caught it booting by itself; a second boot log helps nobody
-        else:                                # it booted before we got here; ask for the boot log again
+        if not _BOOTING.search(heard):       # it booted before we got here; ask for the boot log again
+            if not show.at_start:
+                show.note("")
+                show.at_start = True
             show.note(dim(_("reset_again"), sys.stderr))
             ser.reset()
     elif flashed:
