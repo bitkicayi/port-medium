@@ -20,7 +20,9 @@ make install
 if your terminal still forgets the command, add `$HOME/.local/bin` to its `PATH`.
 `make uninstall` sends it back. or skip installation and run `python3 -m port_medium` from the clone.
 
-it's python 3.10 and the standard library. no pyserial, no pip, no virtualenv. you need to be in the `dialout` group to touch serial ports, which `port-medium doctor` checks for you.
+prefer pipx? `pipx install git+https://github.com/bitkicayi/port-medium`. that brings both commands, and the man page if your pipx is recent enough to link those, but no tab completion. pick one of the two, they'd put the same file in `~/.local/bin`.
+
+it's python 3.10 or newer and the standard library. no pyserial, no pip, no virtualenv. you need to be in the `dialout` group to touch serial ports, which `port-medium doctor` checks for you.
 
 ## the séance
 
@@ -47,6 +49,15 @@ port-medium baud ttyUSB0 --reset
 # 74880 works too, for esp8266 boot messages nobody else can read
 port-medium listen ttyUSB0 -b 74880 --reset
 
+# only the lines you care about. the log file still gets all of them
+port-medium listen esp-cam --grep 'wifi|heap' --log run.log
+
+# two boards talking to each other, side by side. every line says whose it is
+port-medium listen esp-cam nano --time
+
+# it crashed. which line was it on?
+port-medium listen esp-cam --elf .pio/build/esp32cam/firmware.elf
+
 # it doesn't speak text. fine
 port-medium listen ttyUSB0 --hex
 
@@ -62,6 +73,9 @@ port-medium free ttyUSB0
 # say it when something arrives or leaves
 port-medium watch
 
+# and do something about it. the board is in $PM_DEV, $PM_NAME, $PM_USB_ID, $PM_SERIAL
+port-medium watch --exec 'notify-send "$PM_DEV is here"'
+
 # nothing shows up at all
 port-medium doctor
 
@@ -73,17 +87,29 @@ port-medium --demo
 
 a serial port only has one pair of ears. if two programs read it at once, each one gets half the conversation, and the flasher's half is the one that matters. so a plain `listen` locks the port, and `esptool` or `pio run -t upload` gets "busy" until you close it.
 
-with `--follow` it doesn't lock. instead it watches for flashers (esptool, `pio run -t upload`, `idf.py flash`, avrdude, `arduino-cli upload`, stm32flash, bossac) and politely leaves the room when one comes for its port, or for no port in particular, since those pick one by themselves. when the flasher is done it comes back, and with `--reset` it reboots the board so you see the new firmware's first words. flashers aimed at another port are ignored.
+with `--follow` it doesn't lock. instead it watches for flashers (esptool, `pio run -t upload`, `idf.py flash`, avrdude, `arduino-cli upload`, `espflash flash`, `esphome run`, `west flash`, `picotool load`, teensy_loader_cli, stm32flash, bossac) and politely leaves the room when one comes for its port, or for no port in particular, since those pick one by themselves. when the flasher is done it comes back, and with `--reset` it reboots the board so you see the new firmware's first words. flashers aimed at another port are ignored, and so are picotool and teensy_loader_cli when your board sits behind a usb-uart chip, since they can't reach it there. reading `esptool.py` in vim doesn't count as flashing.
 
 it notices them a few times a second by reading `/proc`, which usually beats them to the port: they spend longer than that just waking up. a very fast one might catch it mid-sentence; flashers retry their first handshake anyway, so you'll at most see a line like "connecting…" one more time.
 without `--follow` nothing changes: the port is locked, and the flasher is told so.
 
 a port can be `ttyUSB0`, `USB0`, `/dev/ttyACM0`, a `/dev/serial/by-id/...` path or a name you gave it. with a single board plugged in you don't have to say which.
-in `listen`, whatever you type goes to the board when you press enter (`--eol crlf` if it wants windows line endings). it also reads from a pipe: `echo "AT" | port-medium listen`. ctrl+c ends the séance.
+in `listen`, whatever you type goes to the board when you press enter (`--eol crlf` if it wants windows line endings). it also reads from a pipe: `echo "AT" | port-medium listen`. with several ports nothing is sent, since it couldn't know to whom, and `--log run.log` becomes `run.esp-cam.log` and `run.nano.log`. ctrl+c ends the séance.
 
-`--json` on `list`, `baud` and `doctor` for scripts. exit codes: `0` fine, `1` failed, `2` usage, `3` no such port, `4` busy.
+`--json` on `list`, `baud` and `doctor` for scripts, and on `watch`, one object per line. exit codes: `0` fine, `1` failed, `2` usage, `3` no such port, `4` busy.
 
 it speaks english, or turkish when your locale is turkish. `PM_LANG=en` or `PM_LANG=tr` overrules the locale.
+
+## last words
+
+an esp32 that crashes leaves a note: `Backtrace: 0x42010a34:0x3fcebc50 0x42045d24:0x3fcebc90`. with `--elf firmware.elf`, `listen` translates it as it arrives:
+
+```
+its last words, translated:
+  0x42010a34  loop() at src/main.cpp:218
+  0x42045d24  app_main at cores/esp32/main.cpp:56
+```
+
+it reads esp32, s2 and s3 backtraces, the two addresses a c3 or c6 leaves instead, and the esp8266's `epc1`. the reading is done by `addr2line` from the toolchain that built the firmware, which it finds in platformio's, esp-idf's and the arduino ide's folders, or in your `PATH`. the elf is read again for every crash, so `--follow` keeps up with reflashing. if the board says it's running a different build than the elf, you're told not to trust the lines.
 
 ## how it knows
 
@@ -131,5 +157,5 @@ make lint   # pyflakes, bash -n on the completion, man --warnings on both man pa
 make demo   # redraws docs/demo.gif (needs vhs)
 ```
 
-the tests also refuse a message without a turkish translation. ci runs all of it on ubuntu 22.04.
+the tests also refuse a message without a turkish translation. ci runs all of it on ubuntu 22.04 and 24.04, and the tests on python 3.14 too.
 history lives in [CHANGELOG.md](CHANGELOG.md).

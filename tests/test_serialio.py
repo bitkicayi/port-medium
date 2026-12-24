@@ -33,6 +33,11 @@ class Pty(unittest.TestCase):
                 ser.read(0.2)
         ser.close()
 
+    def test_not_a_serial_port(self):
+        for exclusive in (True, False):
+            with self.assertRaises(OSError):              # termios.error isn't one
+                serialio.Serial("/dev/null", exclusive=exclusive)
+
     def test_exclusive_released_on_close(self):
         serialio.Serial(self.name).close()
         serialio.Serial(self.name).close()                # would be EBUSY if TIOCEXCL stuck around

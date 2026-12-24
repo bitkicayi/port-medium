@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 
@@ -39,6 +40,10 @@ class Scan(unittest.TestCase):
         q = {p.name: p for p in self.ports}["ttyACM0"]
         self.assertIn("F4:12:FA:43:B1:08", q.identity)
 
+    def test_builtin_uarts_are_not_each_other(self):
+        a, b = [p for p in self.ports if p.kind == "uart"]
+        self.assertNotEqual(a.identity, b.identity)
+
     def test_resolve(self):
         r = lambda a: ports.resolve(a, self.ports, self.root).name  # noqa: E731
         self.assertEqual(r("ttyUSB0"), "ttyUSB0")
@@ -53,6 +58,25 @@ class Scan(unittest.TestCase):
         self.assertEqual(ports.resolve(None, self.ports[:1]).name, "ttyACM0")
         with self.assertRaises(ports.NotFound):
             ports.resolve(None, [])
+
+    def test_exotic_devices(self):
+        m, s = os.openpty()
+        link = os.path.join(self.root, "vmodem")
+        try:
+            os.symlink(os.ttyname(s), link)
+            p = ports.resolve("/vmodem", self.ports, self.root)
+            self.assertEqual((p.kind, p.dev), ("other", "/vmodem"))
+            self.assertIsNone(ports.again(p, root=self.root))             # a leftover link proves nothing
+            self.assertIsNotNone(ports.again(p, left=False, root=self.root))
+            os.symlink(os.ttyname(s), link + ".new")
+            os.replace(link + ".new", link)                               # socat came back and made its own
+            self.assertIsNotNone(ports.again(p, root=self.root))
+            os.unlink(link)
+            self.assertIsNone(ports.again(p, root=self.root))
+        finally:
+            os.close(m)
+            os.close(s)
+        self.assertNotIn("mark", self.ports[0].as_json())
 
     def test_natural_sort(self):
         self.assertEqual(sorted(["ttyUSB10", "ttyUSB2"], key=ports.natural_key), ["ttyUSB2", "ttyUSB10"])

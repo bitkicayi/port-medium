@@ -52,13 +52,21 @@ portları gösterilmez.
 .B \-\-json
 aynısını json olarak verir.
 .TP
-.BR listen ", " monitor " [" \fIPORT\fP ]
+.BR listen ", " monitor " [" \fIPORT\fP ...]
 Seri monitör.
 Kartın çıktısı standart çıktıya gider; yazılan (ya da borudan gelen) satırlar
 .B \-\-eol
 ile bitirilip karta gönderilir.
 .B \-b
 verilmezse önce baud hızını tahmin eder.
+Birden çok
+.I PORT
+verilirse hepsi aynı anda dinlenir; satırlar bütün olarak, başında kartın adıyla
+yazılır.
+Bu durumda kartlara bir şey gönderilmez ve her kartın kendi log dosyası olur:
+.I run.log
+yerine
+.IR run.esp\-cam.log .
 Ctrl+C bitirir.
 .RS
 .TP
@@ -74,6 +82,30 @@ Her satıra saat ekle.
 .B \-\-hex
 Baytları hex göster.
 .TP
+.BR \-g ", " \-\-grep " " \fIREGEX\fP
+Sadece (python) düzenli ifadesiyle eşleşen satırları, tamamlandıklarında göster.
+Terminalde eşleşen yer renklendirilir;
+.B \-\-log
+yine her şeyi alır.
+.TP
+.BI \-\-elf " DOSYA"
+Kartta çalışan
+.I firmware.elf
+dosyasını kullanarak esp32 ve esp8266 çökme adreslerini fonksiyon ve satır
+numarasına çevir.
+Yazılımı derleyen araç zincirinin
+.B addr2line
+programı gerekir;
+.BR PATH ,
+.IR ~/.platformio ,
+.I ~/.espressif
+ve
+.I ~/.arduino15
+içinde aranır.
+Çeviriler standart hataya yazılır,
+.B \-\-grep
+bir çökmeyi asla gizlemez.
+.TP
 .BI \-\-log " DOSYA"
 Ham baytları
 .I DOSYA
@@ -88,9 +120,14 @@ Takip sırasında port kilitlenmez; bir yükleyici (esptool,
 .BR "idf.py flash" ,
 avrdude,
 .BR "arduino\-cli upload" ,
-stm32flash, bossac) bu portu ya da belirli bir port belirtmeden herhangi birini
+.BR "espflash flash" ,
+.BR "esphome run" ,
+.BR "west flash" ,
+.BR "picotool load" ,
+teensy_loader_cli, stm32flash, bossac) bu portu ya da belirli bir port belirtmeden herhangi birini
 isterse, yükleyici bitene kadar port kapatılır.
-Başka portlara yönelen yükleyiciler yok sayılır.
+Başka portlara yönelen yükleyiciler yok sayılır; kart yerel usb'li değilse
+picotool ve teensy_loader_cli de öyle.
 .B \-\-follow
 olmadan port kilitlidir ve yükleyiciler "meşgul" yanıtı alır.
 .B \-\-reset
@@ -146,6 +183,16 @@ yapılacağını söyler.
 .TP
 .B watch
 Bir kart geldiğinde ya da gittiğinde bir satır yazar, Ctrl+C'ye kadar.
+.B \-\-json
+bunun yerine satır başına bir json nesnesi yazar;
+.I event
+alanı present, arrived ya da left olur.
+.BI \-\-exec " KOMUT"
+gelen her kart için, kart açılabilir olunca (ya da üç saniye sonra) bir kabuk
+komutu çalıştırır.
+Kart ortam değişkenlerindedir: PM_DEV, PM_PORT, PM_NAME, PM_USB_ID, PM_SERIAL ve
+PM_CHIP.
+Tırnak içinde kullan; bir usb aygıtı seri numarasını kendi seçer.
 .TP
 .B doctor
 Bir kartın görünmemesinin ya da açılamamasının olağan nedenlerine bakar:

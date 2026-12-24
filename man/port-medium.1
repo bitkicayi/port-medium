@@ -53,7 +53,7 @@ ports are left out.
 .B \-\-json
 prints the same as json.
 .TP
-.BR listen ", " monitor " [" \fIPORT\fP ]
+.BR listen ", " monitor " [" \fIPORT\fP ...]
 A serial monitor.
 The board's output goes to standard output; lines typed (or piped) in are sent
 to the board, ended by
@@ -61,6 +61,14 @@ to the board, ended by
 Without
 .B \-b
 it guesses the baud rate first.
+With several
+.IR PORT s
+they are all listened to at once, whole lines at a time, each starting with the
+name of its board.
+Nothing is sent to them then, and each gets its own log file:
+.I run.log
+becomes
+.IR run.esp\-cam.log .
 Ctrl+C ends it.
 .RS
 .TP
@@ -76,6 +84,29 @@ Timestamp every line.
 .B \-\-hex
 Show bytes in hex.
 .TP
+.BR \-g ", " \-\-grep " " \fIREGEX\fP
+Only show lines matching the (python) regular expression, once they are complete.
+The match is highlighted on a terminal, and
+.B \-\-log
+still gets everything.
+.TP
+.BI \-\-elf " FILE"
+Translate esp32 and esp8266 crash addresses into functions and line numbers,
+using the
+.I firmware.elf
+that is running on the board.
+Needs
+.B addr2line
+from the toolchain that built it, which is looked for in
+.BR PATH ,
+.IR ~/.platformio ,
+.I ~/.espressif
+and
+.IR ~/.arduino15 .
+Translations go to standard error, and
+.B \-\-grep
+never hides a crash.
+.TP
 .BI \-\-log " FILE"
 Also append the raw bytes to
 .IR FILE .
@@ -90,9 +121,14 @@ While following, the port is not locked, and when a flasher (esptool,
 .BR "idf.py flash" ,
 avrdude,
 .BR "arduino\-cli upload" ,
-stm32flash, bossac) comes for this port, or for no port in particular, the
+.BR "espflash flash" ,
+.BR "esphome run" ,
+.BR "west flash" ,
+.BR "picotool load" ,
+teensy_loader_cli, stm32flash, bossac) comes for this port, or for no port in particular, the
 port is closed until the flasher exits.
-Flashers aimed at other ports are ignored.
+Flashers aimed at other ports are ignored, and so are picotool and
+teensy_loader_cli when the board is not a native usb one.
 Without
 .B \-\-follow
 the port is locked and flashers get "busy".
@@ -151,6 +187,16 @@ what to do instead.
 .TP
 .B watch
 Print a line whenever a board arrives or leaves, until Ctrl+C.
+.B \-\-json
+prints one json object per line instead, with an
+.I event
+of present, arrived or left.
+.BI \-\-exec " COMMAND"
+runs a shell command for each board that arrives, once it can be opened (or
+after three seconds).
+The board is described in the environment: PM_DEV, PM_PORT, PM_NAME, PM_USB_ID,
+PM_SERIAL and PM_CHIP.
+Quote them; a usb device chooses its own serial number.
 .TP
 .B doctor
 Checks the usual reasons a board is invisible or unreachable: the dialout

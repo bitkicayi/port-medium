@@ -96,31 +96,69 @@ def hint_key(h: Holder) -> str:
 # programs that are about to open a serial port to write firmware. their command lines are
 # readable for everyone (even root's), so we can see them coming, usually before they open the port.
 
-_DEV = re.compile(r"/dev/[\w.:+@-]+(?:/[\w.:+@-]+)*")
+_PYTHON = re.compile(r"^(python|pypy)[\d.]*$")
+_SHELLS = {"sh", "bash", "dash", "zsh"}
+_DEV = re.compile(r"^(?:-\w|--?[\w-]+=)?(/dev/[\w.:+@/-]+)$")       # /dev/x, -P/dev/x, --port=/dev/x
+
+_ANY = {"esptool", "avrdude", "stm32flash", "bossac", "teensy_loader_cli"}     # flashing is all they do
+_WHEN = {                                                         # these do other things too
+    "idf": {"flash", "app-flash", "bootloader-flash", "partition-table-flash"},
+    "arduino-cli": {"upload"},
+    "espflash": {"flash", "write-bin", "erase-flash", "erase-parts", "erase-region", "read-flash", "board-info"},
+    "esphome": {"run", "upload"},
+    "west": {"flash"},
+    "picotool": {"load", "erase", "reboot"},
+}
+_WHEN["cargo-espflash"] = _WHEN["espflash"]
+_USB_ONLY = {"picotool", "teensy_loader_cli"}       # they never name a port, and can't reach past a uart bridge
 
 
-def _is_flasher(cmd: str) -> bool:
-    words = cmd.lower().replace("=", " ").split()
-    text = " ".join(words)
-    names = {os.path.basename(w) for w in words[:4]}
-    if names & {"esptool", "esptool.py", "esptool.exe"}:                 # also `python3 -m esptool`
+def program(argv: list[str]) -> tuple[str, list[str]]:
+    """What is really running, and its arguments: looks past `python3 -u` and `python3 -m`.
+    An editor with esptool.py open is an editor."""
+    if not argv:
+        return "", []
+    name, i = os.path.basename(argv[0]), 1
+    if not _PYTHON.match(name) and name not in _SHELLS:
+        return name, argv[1:]
+    while i < len(argv) and argv[i].startswith("-"):
+        if argv[i] == "-m" and name not in _SHELLS:
+            return (argv[i + 1], argv[i + 2:]) if i + 1 < len(argv) else (name, [])
+        if re.match(r"-\w*c$", argv[i]):                              # -c 'code': no script to name
+            return name, []
+        i += 2 if argv[i] in ("-W", "-X") else 1
+    if i >= len(argv):
+        return name, []
+    script = os.path.basename(argv[i])
+    if script == "__main__.py":
+        script = os.path.basename(os.path.dirname(argv[i]))
+    return script, argv[i + 1:]
+
+
+def _tool(name: str) -> str:
+    return re.sub(r"\.(py|exe)$", "", name.lower())
+
+
+def _is_flasher(argv: list[str]) -> bool:
+    name, args = program(argv)
+    tool = _tool(name)
+    words = [w for a in args for w in a.lower().split("=", 1)]
+    if tool in _ANY:
         return True
-    if names & {"avrdude", "stm32flash", "bossac", "bossac.exe"}:
-        return True
-    if names & {"pio", "platformio"} or "platformio" in text.split(" run")[0]:
-        return "upload" in words and ("-t" in words or "--target" in words)
-    if any(os.path.basename(w) in ("idf.py", "idf") for w in words[:3]):
-        return any(w in ("flash", "app-flash", "bootloader-flash", "partition-table-flash") for w in words)
-    if "arduino-cli" in names:
-        return "upload" in words
-    return False
+    if tool in ("pio", "platformio"):
+        return "-tupload" in words or ("upload" in words and ("-t" in words or "--target" in words))
+    if tool == "esphome":
+        to = [b for a, b in zip(words, words[1:]) if a == "--device"]
+        if to and not any(d.startswith("/dev/") for d in to):
+            return False                                          # over wifi: nobody needs the port
+    return bool(_WHEN.get(tool, set()) & set(words))
 
 
-def _mentioned(cmd: str, root: str) -> list[str]:
+def _mentioned(argv: list[str], root: str) -> list[str]:
     """Port basenames a command line names (resolved through aliases), in order."""
     out = []
-    for m in _DEV.findall(cmd):
-        real = os.path.realpath(os.path.join(root, m.lstrip("/")))
+    for m in filter(None, map(_DEV.match, argv)):
+        real = os.path.realpath(os.path.join(root, m.group(1).lstrip("/")))
         out.append(os.path.basename(real))
     return out
 
@@ -130,6 +168,7 @@ class Flasher:
     pid: int
     comm: str
     cmdline: str
+    name: str = ""      # 'esptool.py', 'pio': what to call it (comm is often just python3)
 
 
 def flashers(port, root: str = "/") -> list[Flasher]:
@@ -148,12 +187,15 @@ def flashers(port, root: str = "/") -> list[Flasher]:
         raw = _read(os.path.join(base, "cmdline"))
         if not raw:
             continue
-        cmd = raw.replace(b"\0", b" ").decode(errors="replace").strip()
-        if not _is_flasher(cmd):
+        argv = raw.rstrip(b"\0").decode(errors="replace").split("\0")
+        if not _is_flasher(argv):
             continue
-        named = _mentioned(cmd, root)
+        name = program(argv)[0]
+        if _tool(name) in _USB_ONLY and not port.native:
+            continue
+        named = _mentioned(argv, root)
         if named and port.name not in named:
             continue                                  # it's after another board
         comm = (_read(os.path.join(base, "comm")) or b"?").decode(errors="replace").strip()
-        out.append(Flasher(pid, comm, cmd))
+        out.append(Flasher(pid, comm, " ".join(argv), name))
     return sorted(out, key=lambda f: f.pid)

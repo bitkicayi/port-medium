@@ -17,3 +17,8 @@ medium = "port_medium.cli:main"
 
 [tool.setuptools]
 packages = ["port_medium"]
+
+# pipx links the man page from here
+[tool.setuptools.data-files]
+"share/man/man1" = ["man/port-medium.1"]
+"share/man/tr/man1" = ["man/tr/port-medium.1"]

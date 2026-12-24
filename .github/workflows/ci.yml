@@ -6,7 +6,11 @@ on:
 
 jobs:
   seance:
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - name: summon the dependencies
@@ -23,3 +27,18 @@ jobs:
           PM_LANG=en /tmp/pm/bin/port-medium --demo | grep -q "4 spirits"
           make uninstall PREFIX=/tmp/pm
           test -z "$(find /tmp/pm -type f)"
+
+  # argparse is translated by reaching into it, so the newest python gets to complain first
+  newest-python:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: test
+        run: make test
+      - name: pipx can install it
+        run: |
+          pipx install .
+          PM_LANG=en port-medium --demo | grep -q "4 spirits"

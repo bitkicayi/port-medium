@@ -16,6 +16,9 @@ class World:
     def ports(self):
         return ports.scan(self.root)
 
+    def again(self, port, left=True):
+        return ports.again(port, left, self.root)
+
     def holders(self, port):
         return holders.find(port.dev, self.root)
 
