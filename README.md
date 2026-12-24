@@ -50,6 +50,9 @@ port-medium listen ttyUSB0 -b 74880 --reset
 # only the lines you care about. the log file still gets all of them
 port-medium listen esp-cam --grep 'wifi|heap' --log run.log
 
+# two boards talking to each other, side by side. every line says whose it is
+port-medium listen esp-cam nano --time
+
 # it crashed. which line was it on?
 port-medium listen esp-cam --elf .pio/build/esp32cam/firmware.elf
 
@@ -88,7 +91,7 @@ it notices them a few times a second by reading `/proc`, which usually beats the
 without `--follow` nothing changes: the port is locked, and the flasher is told so.
 
 a port can be `ttyUSB0`, `USB0`, `/dev/ttyACM0`, a `/dev/serial/by-id/...` path or a name you gave it. with a single board plugged in you don't have to say which.
-in `listen`, whatever you type goes to the board when you press enter (`--eol crlf` if it wants windows line endings). it also reads from a pipe: `echo "AT" | port-medium listen`. ctrl+c ends the séance.
+in `listen`, whatever you type goes to the board when you press enter (`--eol crlf` if it wants windows line endings). it also reads from a pipe: `echo "AT" | port-medium listen`. with several ports nothing is sent, since it couldn't know to whom, and `--log run.log` becomes `run.esp-cam.log` and `run.nano.log`. ctrl+c ends the séance.
 
 `--json` on `list`, `baud` and `doctor` for scripts, and on `watch`, one object per line. exit codes: `0` fine, `1` failed, `2` usage, `3` no such port, `4` busy.
 

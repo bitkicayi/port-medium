@@ -85,9 +85,7 @@ class ExitCodes(unittest.TestCase):
         def open_(port, baud=115200, exclusive=True):
             raise error
         desk.open = open_
-        with self.assertRaises(SystemExit) as e:
-            listen(desk)
-        return e.exception.code
+        return listen(desk)[0]
 
     def test_only_busy_is_busy(self):
         self.assertEqual(self.refuse(serialio.Busy("/dev/ttyACM0")), cli.EXIT_BUSY)

@@ -10,6 +10,7 @@ import select
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 from . import __version__, baud as baudmod, crash, holders as holdersmod, i18n, names, ports as portsmod, serialio
@@ -212,12 +213,22 @@ LONGEST = 4096                  # a "line" that never ends is shown in pieces
 
 
 class Printer:
-    """The board's voice on stdout. Live, half lines included, unless it has to see a whole line to decide."""
-    def __init__(self, stamps, hexmode, log, grep=None, decoder=None):
+    """The board's voice on stdout. Live, half lines included, unless it has to see a whole line to decide
+    (--grep) or shares the screen with other boards (label)."""
+    PAUSE = 1.0
+
+    def __init__(self, stamps, hexmode, log, grep=None, decoder=None, label="", lock=None):
         self.stamps, self.hex, self.log, self.grep, self.crash = stamps, hexmode, log, grep, decoder
         self.dec = codecs.getincrementaldecoder("utf-8")("replace")
         self.at_start = True
-        self.partial, self.began = "", None
+        self.partial, self.began, self.heard = "", None, 0.0
+        self.label, self.lock = label, lock or threading.Lock()         # one lock for everyone on the same stdout
+
+    def note(self, msg):
+        """The medium's own words, to stderr."""
+        with self.lock:
+            label = self.label if _color_on(sys.stderr) else _ANSI.sub("", self.label)
+            err(label + msg.lstrip("\n") if label else msg)
 
     def __call__(self, data):
         if self.log:
@@ -227,12 +238,13 @@ class Printer:
             for i in range(0, len(data), 16):
                 chunk = data[i:i + 16]
                 txt = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
-                sys.stdout.write(f"{chunk.hex(' '):<48}  {dim(txt)}\n")
+                with self.lock:
+                    sys.stdout.write(f"{self.label}{chunk.hex(' '):<48}  {dim(txt)}\n")
         else:
             text = _clean(self.dec.decode(data))
             if self.crash:
                 self.crash.hear(text)
-            if self.grep:
+            if self.grep or self.label:
                 self._by_line(text)
             else:
                 self._live(text)
@@ -257,7 +269,10 @@ class Printer:
         sys.stdout.write(text)
 
     def tick(self):
-        """Between reads: say what the crash decoder found, but not in the middle of the board's sentence."""
+        """Between reads: say what the crash decoder found, but not in the middle of the board's sentence.
+        And a labelled board that stopped mid-line, at a prompt say, has said all it's going to."""
+        if self.label and self.partial and time.monotonic() - self.heard > self.PAUSE:
+            self.flush()
         if self.crash:
             for text in self.crash.answers(now=self.at_start):
                 title, *frames = text.split("\n")
@@ -275,6 +290,7 @@ class Printer:
         for piece in re.findall(r"[^\n]*\n|[^\n]+", text):
             if not self.partial:
                 self.began = time.time()
+            self.heard = time.monotonic()
             self.partial += piece
             if piece.endswith("\n") or len(self.partial) >= LONGEST:
                 self.flush()
@@ -282,11 +298,14 @@ class Printer:
     def flush(self):
         """Whatever is still waiting for its newline."""
         line, self.partial = self.partial.strip("\r\n"), ""
-        if line and (self.grep.search(_ANSI.sub("", line)) or self.crash and self.crash.cares(line)):
-            if "\x1b" not in line:              # the board's own colors win
+        if self.grep and not (self.grep.search(_ANSI.sub("", line)) or self.crash and self.crash.cares(line)):
+            return
+        if line:
+            if self.grep and "\x1b" not in line:              # the board's own colors win
                 line = self.grep.sub(lambda m: paint(m[0], "1;31") if m[0] else "", line)
-            sys.stdout.write(self._stamp(self.began) + line + "\n")
-            sys.stdout.flush()
+            with self.lock:
+                sys.stdout.write(self._stamp(self.began) + self.label + line + "\n")
+                sys.stdout.flush()
 
 
 EOLS = {"lf": "\n", "crlf": "\r\n", "cr": "\r", "none": ""}
@@ -332,9 +351,9 @@ def _come_back(world, p, rate, a, show, flashed=False):
         except (OSError, serialio.Busy):
             world.sleep(0.25)
     else:
-        err(_("open_failed", port=back.name, err="?"))
+        show.note(_("open_failed", port=back.name, err="?"))
         return None, back
-    err(paint(_("returned", port=back.name), "32", sys.stderr))
+    show.note(paint(_("returned", port=back.name), "32", sys.stderr))
     if a.reset:
         try:
             heard = ser.read_for(0.5)
@@ -343,10 +362,10 @@ def _come_back(world, p, rate, a, show, flashed=False):
         if heard:
             show(heard)                      # caught it booting by itself; a second boot log helps nobody
         else:                                # it booted before we got here; ask for the boot log again
-            err(dim(_("reset_again"), sys.stderr))
+            show.note(dim(_("reset_again"), sys.stderr))
             ser.reset()
     elif flashed:
-        err(dim(_("flashed_hint"), sys.stderr))
+        show.note(dim(_("flashed_hint"), sys.stderr))
     return ser, back
 
 
@@ -362,45 +381,133 @@ def cmd_listen(a, world):
     except crash.BadElf as e:
         err(str(e))
         return EXIT_ERR
-    p = pick(world, a.port)
-    rate = a.baud
-    # following: no exclusive lock, so a flasher can open the port; we step aside when we see it
-    ser = open_or_explain(world, p, rate or 115200, exclusive=not a.follow)
+    chosen = {}                                 # port name -> (port, what to call it)
+    for arg in a.port or [None]:
+        p = pick(world, arg)
+        chosen.setdefault(p.name, (p, os.path.basename(arg or p.name)))
+    many = len(chosen) > 1
+    if many and a.elf:
+        err(_("elf_many"))
+        return EXIT_USAGE
+    lock, width = threading.Lock(), max(len(name) for _p, name in chosen.values())
+    seats = []
     try:
-        log = open(a.log, "ab") if a.log else None
-    except OSError as e:
-        ser.close()
-        err(_("log_failed", path=a.log, err=e.strerror or e))
-        return EXIT_ERR
-    if not rate:
-        if p.native:
-            rate = 115200
-        else:
-            err(dim(_("finding_baud", port=p.name), sys.stderr))
-            try:
-                v = baudmod.probe(ser, candidates=baudmod.CANDIDATES[:9], patience=0.8)
-            except serialio.Gone:
-                err(_("left", port=p.name))
-                return EXIT_NOPORT
-            if v.confident:
-                rate = v.baud
-            else:
-                rate = 115200
-                err(dim(_("baud_fallback"), sys.stderr))
-            ser.set_baud(rate)
-    err(_("listening", port=p.name, what=p.chip or p.driver or _("unknown_kind"), baud=rate)
-        + "  " + dim(_("listen_keys"), sys.stderr))
-    if p.native:
-        err(dim(_("native_any_baud", port=p.name), sys.stderr))
-    show = Printer(a.time, a.hex, log, a.grep, decoder)
-    eol = EOLS[a.eol].encode()
+        for n, (p, name) in enumerate(chosen.values()):
+            # following: no exclusive lock, so a flasher can open the port; we step aside when we see it
+            ser = open_or_explain(world, p, a.baud or 115200, exclusive=not a.follow)
+            seats.append((p, ser, None))
+            log = _open_log(a.log, name if many else None) if a.log else None
+            label = paint(f"{name:<{width}}", LABEL_COLORS[n % len(LABEL_COLORS)]) + " " if many else ""
+            seats[-1] = (p, ser, Printer(a.time, a.hex, log, a.grep, decoder, label, lock))
+    except SystemExit:
+        for _p, ser, show in seats:
+            ser.close()
+            if show and show.log:
+                show.log.close()
+        raise
+    if many:
+        return _listen_to_all(a, world, seats)
+    p, ser, show = seats[0]
     typed = None if a.no_input or sys.stdin is None or sys.stdin.closed else Typed(sys.stdin.fileno())
-    if a.reset:
-        ser.reset()
-    started = time.monotonic()
-    next_look = 0.0
     try:
+        return _listen_to(a, world, p, ser, show, typed)
+    except KeyboardInterrupt:
+        err("\n" + dim(_("seance_over"), sys.stderr))
+        return EXIT_OK
+
+
+LABEL_COLORS = ("36", "35", "33", "32", "34")
+
+
+def _open_log(path, name):
+    """run.log, or run.esp-cam.log when several boards are talking: raw bytes don't mix."""
+    if name:
+        root, ext = os.path.splitext(path)
+        path = f"{root}.{name}{ext}"
+    try:
+        return open(path, "ab")
+    except OSError as e:
+        err(_("log_failed", path=path, err=e.strerror or e))
+        raise SystemExit(EXIT_ERR)
+
+
+class Interruptible:
+    """The world, as seen from a thread: ctrl+c only reaches the main one, so the others look for it here."""
+    def __init__(self, world, stop):
+        self._world, self._stop = world, stop
+
+    def __getattr__(self, name):
+        return getattr(self._world, name)
+
+    def check(self, *_args):
+        if self._stop.is_set():
+            raise KeyboardInterrupt
+
+    def sleep(self, s):
+        self._world.sleep(s)
+        self.check()
+
+
+def _listen_to_all(a, world, seats):
+    """One thread per board. It's over when the last one leaves, or at ctrl+c."""
+    stop, codes, broken = threading.Event(), [EXIT_OK] * len(seats), []
+
+    def run(n, p, ser, show):
+        try:
+            codes[n] = _listen_to(a, Interruptible(world, stop), p, ser, show, None)
+        except KeyboardInterrupt:
+            pass
+        except BaseException as e:               # `| head` closed the pipe, say: everyone stops, main() explains
+            broken.append(e)
+            stop.set()
+
+    threads = [threading.Thread(target=run, args=(n, *seat), daemon=True) for n, seat in enumerate(seats)]
+    for t in threads:
+        t.start()
+    try:
+        for t in threads:
+            t.join()
+    except KeyboardInterrupt:
+        stop.set()
+        for t in threads:
+            t.join()
+        codes = [EXIT_OK]
+    if broken:
+        raise broken[0]
+    err("\n" + dim(_("seance_over"), sys.stderr))
+    return next((c for c in codes if c), EXIT_OK)
+
+
+def _listen_to(a, world, p, ser, show, typed):
+    """One board, until it leaves for good (an exit code) or ctrl+c (KeyboardInterrupt)."""
+    note, rate, eol = show.note, a.baud, EOLS[a.eol].encode()
+    check = getattr(world, "check", None)
+    try:
+        if not rate:
+            rate = 115200
+            if not p.native:
+                note(dim(_("finding_baud", port=p.name), sys.stderr))
+                try:
+                    v = baudmod.probe(ser, candidates=baudmod.CANDIDATES[:9], patience=0.8, on_try=check)
+                except serialio.Gone:
+                    note(_("left", port=p.name))
+                    return EXIT_NOPORT
+                if v.confident:
+                    rate = v.baud
+                else:
+                    note(dim(_("baud_fallback"), sys.stderr))
+                ser.set_baud(rate)
+        keys = "  " + dim(_("listen_keys"), sys.stderr) if not show.label else ""
+        note(_("listening", port=p.name, what=p.chip or p.driver or _("unknown_kind"), baud=rate) + keys)
+        if p.native:
+            note(dim(_("native_any_baud", port=p.name), sys.stderr))
+        if a.reset:
+            ser.reset()
+        started = time.monotonic()
+        next_look = 0.0
         while True:
+            if check:
+                check()
             if world.listen_limit and time.monotonic() - started > world.listen_limit:
                 raise KeyboardInterrupt
             try:
@@ -415,13 +522,13 @@ def cmd_listen(a, world):
                 ser.close()
                 show.flush()
                 show.at_start = True
-                err("\n" + paint(_("left", port=p.name), "33", sys.stderr))
+                note("\n" + paint(_("left", port=p.name), "33", sys.stderr))
                 if not a.follow:
                     return EXIT_NOPORT
                 if p.dev.startswith("/dev/pts/"):
-                    err(dim(_("pty_gone"), sys.stderr))
+                    note(dim(_("pty_gone"), sys.stderr))
                     return EXIT_NOPORT
-                err(dim(_("waiting_return"), sys.stderr))
+                note(dim(_("waiting_return"), sys.stderr))
                 ser, p = _come_back(world, p, rate, a, show)
                 if not ser:
                     return EXIT_ERR
@@ -432,24 +539,21 @@ def cmd_listen(a, world):
                 if fl:
                     ser.close()
                     f = fl[0]
-                    err("\n" + paint(_("step_aside", comm=f.name or f.comm, pid=f.pid, port=p.name), "35", sys.stderr))
+                    note("\n" + paint(_("step_aside", comm=f.name or f.comm, pid=f.pid, port=p.name), "35", sys.stderr))
                     show.at_start = True
                     while world.flashers(p):
                         show.tick()
                         world.sleep(0.3)
-                    err(dim(_("flasher_done"), sys.stderr))
+                    note(dim(_("flasher_done"), sys.stderr))
                     ser, p = _come_back(world, p, rate, a, show, flashed=True)
                     if not ser:
                         return EXIT_ERR
-    except KeyboardInterrupt:
-        err("\n" + dim(_("seance_over"), sys.stderr))
-        return EXIT_OK
     finally:
         show.finish()
         if ser:
             ser.close()
-        if log:
-            log.close()
+        if show.log:
+            show.log.close()
 
 
 # ---------------------------------------------------------------- name
@@ -742,7 +846,7 @@ def build_parser():
     s = cmd("list", "c_list", aliases=["ls"])
     s.add_argument("--json", action="store_true", help=_("h_json"))
     s = cmd("listen", "c_listen", aliases=["monitor"])
-    s.add_argument("port", nargs="?", help=_("h_port"))
+    s.add_argument("port", nargs="*", help=_("h_ports"))
     s.add_argument("-b", "--baud", type=baud_rate, help=_("h_baud"))
     s.add_argument("--reset", action="store_true", help=_("h_reset"))
     s.add_argument("-t", "--time", action="store_true", help=_("h_time"))

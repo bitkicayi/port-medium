@@ -76,14 +76,17 @@ class Desk:
 
 
 def listen(desk=None, **kw):
-    a = argparse.Namespace(port="ttyACM0", baud=115200, reset=False, time=False, hex=False, log=None,
+    a = argparse.Namespace(port=["ttyACM0"], baud=115200, reset=False, time=False, hex=False, log=None,
                            follow=True, eol="lf", no_input=True, grep=None, elf=None)
     vars(a).update(kw)
     desk = desk or Desk(unplug_at=2)
     err = io.StringIO()
     i18n.set_lang("en")
     with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-        rc = cli.cmd_listen(a, desk)
+        try:
+            rc = cli.cmd_listen(a, desk)
+        except SystemExit as e:                  # main() turns these into the exit code
+            rc = e.code
     return rc, desk, err.getvalue()
 
 

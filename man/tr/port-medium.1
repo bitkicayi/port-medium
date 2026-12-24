@@ -52,13 +52,21 @@ portları gösterilmez.
 .B \-\-json
 aynısını json olarak verir.
 .TP
-.BR listen ", " monitor " [" \fIPORT\fP ]
+.BR listen ", " monitor " [" \fIPORT\fP ...]
 Seri monitör.
 Kartın çıktısı standart çıktıya gider; yazılan (ya da borudan gelen) satırlar
 .B \-\-eol
 ile bitirilip karta gönderilir.
 .B \-b
 verilmezse önce baud hızını tahmin eder.
+Birden çok
+.I PORT
+verilirse hepsi aynı anda dinlenir; satırlar bütün olarak, başında kartın adıyla
+yazılır.
+Bu durumda kartlara bir şey gönderilmez ve her kartın kendi log dosyası olur:
+.I run.log
+yerine
+.IR run.esp\-cam.log .
 Ctrl+C bitirir.
 .RS
 .TP

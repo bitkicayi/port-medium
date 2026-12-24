@@ -4,6 +4,7 @@ the medium's session notes. names changed to protect the boards.
 
 ## unreleased
 
+- `listen esp-cam nano` listens to several boards at once and starts every line with the name of whoever said it. each gets its own `--log` file.
 - `listen --elf firmware.elf` translates esp32 and esp8266 crashes into functions and line numbers as they happen, and says so when the board is running a different build than the elf.
 - `listen --grep REGEX` shows only the lines that match, with the match in red. `--log` still gets everything.
 - `watch --json` writes one object per line, and `watch --exec COMMAND` runs something for every board that arrives, with the board described in `$PM_DEV` and friends.

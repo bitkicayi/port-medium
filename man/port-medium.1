@@ -53,7 +53,7 @@ ports are left out.
 .B \-\-json
 prints the same as json.
 .TP
-.BR listen ", " monitor " [" \fIPORT\fP ]
+.BR listen ", " monitor " [" \fIPORT\fP ...]
 A serial monitor.
 The board's output goes to standard output; lines typed (or piped) in are sent
 to the board, ended by
@@ -61,6 +61,14 @@ to the board, ended by
 Without
 .B \-b
 it guesses the baud rate first.
+With several
+.IR PORT s
+they are all listened to at once, whole lines at a time, each starting with the
+name of its board.
+Nothing is sent to them then, and each gets its own log file:
+.I run.log
+becomes
+.IR run.esp\-cam.log .
 Ctrl+C ends it.
 .RS
 .TP
